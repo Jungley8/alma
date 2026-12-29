@@ -5,8 +5,9 @@ package providers
 // each route's key (provider-key-routes.ts sealKeyRoutes) before Drizzle
 // writes the column, so saving a provider with per-model keys woke Node.
 // Go seals them the same way: the secrets table's AES-GCM with
-// ALMA_SAFE_STORAGE_KEY ("enc:"), or "plain:" without that key, a posted
-// route with a blank key keeping the stored route's key.
+// ALMA_SAFE_STORAGE_KEY ("enc:"), never "plain:" — without that key the write
+// is left to Node (errDefer), as are all other unsealable writes; a posted
+// route with a blank key keeps the stored route's key.
 
 import (
 	"unicode/utf8"
@@ -54,7 +55,11 @@ func sealedKeyRoutes(posted, stored any) (any, bool) {
 			if !utf8.ValidString(r.apiKey) {
 				return nil, false
 			}
-			apiKey = secrets.SealKey(key, r.apiKey)
+			sealed, err := secrets.SealKey(key, r.apiKey)
+			if err != nil {
+				return nil, false
+			}
+			apiKey = sealed
 		}
 		if apiKey == "" {
 			continue

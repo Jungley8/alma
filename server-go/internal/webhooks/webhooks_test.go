@@ -1,6 +1,7 @@
 package webhooks
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +24,10 @@ import (
 )
 
 var now0 = time.Unix(1_800_000_000, 0)
+
+// testWebhookKey is the 32-byte ALMA_SAFE_STORAGE_KEY the tests seal trigger
+// secrets with.
+var testWebhookKey = bytes.Repeat([]byte{9}, 32)
 
 func hm(key []byte, s string) string {
 	m := hmac.New(sha256.New, key)
@@ -158,6 +164,7 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	f := &fixture{now: now0}
 	f.s = &Service{Path: t.TempDir() + "/webhooks.json", Now: func() time.Time { return f.now },
+		Key:      func() []byte { return testWebhookKey },
 		LocalURL: func() string { return "http://127.0.0.1:23001" },
 		Deliver: func(_ context.Context, w Work) (string, error) {
 			f.mu.Lock()
@@ -204,8 +211,14 @@ func TestRoutesAndDeliveries(t *testing.T) {
 	if strings.Contains(string(list), secret) || !strings.Contains(string(list), "/api/webhooks/in/gh") {
 		t.Fatalf("list: %s", list)
 	}
-	if s := routetest.Obj(t, f.reg, "GET", "/api/webhooks/gh/secret", "", 200).Val("secret"); s != secret {
-		t.Fatalf("secret route: %v", s)
+	// The runtime plaintext read-back route is gone: a secret is only shown
+	// once, when it is created or rotated.
+	if rt := f.reg.Lookup(httptest.NewRequest("GET", "/api/webhooks/gh/secret", nil)); rt != nil {
+		t.Fatal("GET /api/webhooks/:name/secret is still registered")
+	}
+	// webhooks.json holds the secret sealed, never in the clear.
+	if b, err := os.ReadFile(f.s.Path); err != nil || strings.Contains(string(b), secret) {
+		t.Fatalf("webhooks.json holds the secret in the clear (%v): %s", err, b)
 	}
 
 	body := `{"ref":"refs/heads/main"}`
@@ -256,7 +269,7 @@ func TestRoutesAndDeliveries(t *testing.T) {
 	}
 
 	// The state outlives the service: dedupe still holds on a fresh one.
-	g := &Service{Path: f.s.Path, Now: func() time.Time { return f.now }}
+	g := &Service{Path: f.s.Path, Now: func() time.Time { return f.now }, Key: func() []byte { return testWebhookKey }}
 	r := httptest.NewRequest("POST", "/hooks/gh", strings.NewReader(body))
 	for k, v := range signed("push", "d1") {
 		r.Header.Set(k, v)

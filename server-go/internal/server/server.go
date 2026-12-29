@@ -1029,6 +1029,7 @@ func New(cfg Config) *Server {
 	secrets.Register(r, s.DB)
 	secrets.RegisterKeyedWrites(r, s.DB, s.Bridge.SecretsWritten, func() string { return s.nodeGetenvOS()("ALMA_SAFE_STORAGE_KEY") }) // B52, G332
 	providers.KeyRoutesKey = func() string { return s.nodeGetenvOS()("ALMA_SAFE_STORAGE_KEY") }                                       // G338
+	mcpoauth.StorageKey = func() []byte { return secrets.Key(s.nodeGetenvOS()("ALMA_SAFE_STORAGE_KEY")) }                             // sealed mcp_oauth_tokens
 	prompts.Register(r, s.DB)
 	customthemes.Register(r, s.DB, s.settingsChannel())
 	(&agents.Service{DB: s.DB, Tasks: s.agentTasks, Task: s.agentTask}).Register(r) // B35
@@ -2278,6 +2279,7 @@ func New(cfg Config) *Server {
 	s.Personal.Register(r)
 	s.initBots(ths, crReads.Gen)
 	s.Webhooks = &webhooks.Service{Deliver: s.webhookDeliver(personalHost), // Discord: Taichi94
+		Key:      func() []byte { return secrets.Key(s.nodeGetenvOS()("ALMA_SAFE_STORAGE_KEY")) },
 		LocalURL: func() string { return "http://127.0.0.1:" + strconv.Itoa(cfg.PublicPort) }}
 	if cfg.DataDir != "" {
 		s.Webhooks.Path = filepath.Join(cfg.DataDir, "webhooks.json")

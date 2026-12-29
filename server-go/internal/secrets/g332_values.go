@@ -186,6 +186,17 @@ func OpenKey(key []byte, stored string) (string, error) {
 // IsNodeOnly reports an error of a value only Node opens.
 func IsNodeOnly(err error) bool { return errors.Is(err, errNodeOnly) }
 
+// Sealed reports whether enc is a blob Node's safeStorage sealed:
+// "\0an1" | 12-byte nonce | ciphertext | tag.
+func Sealed(enc []byte) bool {
+	return len(enc) >= len(sealMagic) && string(enc[:len(sealMagic)]) == string(sealMagic)
+}
+
+// OpenSealed is decryptString with the key, on the bytes a Node caller wrote
+// (mcp_oauth_tokens stores them base64-encoded). "" when no key, or the blob
+// is not this key's.
+func OpenSealed(key, enc []byte) (string, error) { return openSealed(key, enc) }
+
 // sealValue is set()'s stored form: encryptValue (sealed, and checked to
 // open to the same value), else the plain fallback.
 func sealValue(key []byte, value string) (string, error) {

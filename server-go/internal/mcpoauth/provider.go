@@ -60,7 +60,11 @@ func (p *provider) clientInformation() (*clientInfo, error) {
 func (p *provider) saveClientInformation(ci *clientInfo) error {
 	var secret, issued, expires any
 	if ci.secret != "" {
-		secret = encrypt(ci.secret)
+		enc, err := encrypt(ci.secret)
+		if err != nil {
+			return err
+		}
+		secret = enc
 	}
 	if ci.hasIssuedAt {
 		issued = num(ci.issuedAt)
@@ -84,7 +88,11 @@ func (p *provider) saveTokens(t *tokens) error {
 	now := math.Floor(float64(time.Now().UnixMilli()) / 1000)
 	var refresh, expires, scope any
 	if t.refreshToken != "" {
-		refresh = encrypt(t.refreshToken)
+		enc, err := encrypt(t.refreshToken)
+		if err != nil {
+			return err
+		}
+		refresh = enc
 	}
 	if t.expiresIn != 0 {
 		expires = num(now + t.expiresIn)
@@ -96,8 +104,12 @@ func (p *provider) saveTokens(t *tokens) error {
 	if typ == "" {
 		typ = "Bearer"
 	}
+	access, err := encrypt(t.accessToken)
+	if err != nil {
+		return err
+	}
 	return p.m.store.save(p.serverID, []col{
-		{"access_token", encrypt(t.accessToken)}, {"refresh_token", refresh}, {"token_type", typ},
+		{"access_token", access}, {"refresh_token", refresh}, {"token_type", typ},
 		{"expires_at", expires}, {"scope", scope}, {"last_refresh_at", dbrow.Now()},
 		{"last_error", nil}, {"last_error_at", nil},
 	})

@@ -2,27 +2,70 @@ package mcpoauth
 
 import (
 	"database/sql"
-	"encoding/base64"
+	"errors"
+	"log"
 	"math"
 	"strings"
 
 	"github.com/yetone/alma/server-go/internal/dbrow"
 	"github.com/yetone/alma/server-go/internal/jsonx"
+	"github.com/yetone/alma/server-go/internal/secrets"
 )
 
 // The mcp_oauth_tokens rows, as databaseService's getMCPOAuthTokenByServerId,
 // saveMCPOAuthToken, updateMCPOAuthToken and deleteMCPOAuthToken keep them.
 //
-// Secret values are written as encryptString does: the Go server always
-// runs with the headless Node server, whose safeStorage shim is never
-// available, so a value is its base64 (decryptString: Buffer.from(…,
-// 'base64')).
+// Secret values are sealed at rest with ALMA_SAFE_STORAGE_KEY ("enc:" +
+// AES-256-GCM, the secrets table's format): a stored token is never written
+// in the clear again. Rows written before that hold the old form — base64
+// (decryptString: Buffer.from(…, 'base64')) — and are still opened so an
+// existing install keeps working; the next write seals them.
 
-func encrypt(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+// StorageKey is ALMA_SAFE_STORAGE_KEY's 32-byte key (nil without one), set
+// by the server the way providers.KeyRoutesKey is. Without a key a secret is
+// never written: encrypt fails closed.
+var StorageKey func() []byte
 
-// decrypt is Buffer.from(s, 'base64').toString('utf8'): both alphabets,
-// other characters skipped, stopping at padding.
+func storageKey() []byte {
+	if StorageKey == nil {
+		return nil
+	}
+	return StorageKey()
+}
+
+// errNoStorageKey: a token cannot be stored sealed without the keychain key.
+var errNoStorageKey = errors.New("mcpoauth: ALMA_SAFE_STORAGE_KEY is not available; refusing to store a token unsealed")
+
+// encrypt is the stored form of a token value: sealed with the keychain key.
+// "" stays "" (callers write NULL for it); without a key, or when the seal
+// fails, it returns an error — never a plaintext value.
+func encrypt(s string) (string, error) {
+	if s == "" {
+		return "", nil
+	}
+	key := storageKey()
+	if key == nil {
+		return "", errNoStorageKey
+	}
+	sealed, err := secrets.SealKey(key, s)
+	if err != nil {
+		return "", err
+	}
+	return sealed, nil
+}
+
+// decrypt opens a stored token value: "enc:" sealed with the keychain key, or
+// a legacy row's base64 (Buffer.from(s, 'base64').toString('utf8'): both
+// alphabets, other characters skipped, stopping at padding). "" when the
+// value cannot be opened (no key, or a row another key sealed).
 func decrypt(s string) string {
+	if strings.HasPrefix(s, "enc:") {
+		v, err := secrets.OpenKey(storageKey(), s)
+		if err != nil || v == "" {
+			log.Printf("[MCP OAuth] a stored token cannot be opened (is ALMA_SAFE_STORAGE_KEY set?): %v", err)
+		}
+		return v
+	}
 	var bits, n uint
 	out := make([]byte, 0, len(s)*3/4)
 	for i := 0; i < len(s); i++ {
@@ -52,6 +95,13 @@ func decrypt(s string) string {
 			out = append(out, byte(bits>>n))
 			bits &= 1<<n - 1
 		}
+	}
+	if secrets.Sealed(out) {
+		v, err := secrets.OpenSealed(storageKey(), out)
+		if err != nil {
+			log.Printf("[MCP OAuth] a stored token cannot be opened (is ALMA_SAFE_STORAGE_KEY set?): %v", err)
+		}
+		return v
 	}
 	return jsonx.DecodeUTF8(out)
 }

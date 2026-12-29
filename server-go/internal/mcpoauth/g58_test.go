@@ -23,13 +23,13 @@ func TestG58PrepareState(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tok := encrypt("tok-1")
+	tok := enc("tok-1")
 	add("empty", "", nil, nil)
-	add("null", nil, encrypt("r"), 1)
+	add("null", nil, enc("r"), 1)
 	add("forever", tok, nil, nil)
 	add("zero", tok, nil, 0)
 	add("later", tok, nil, now.Unix()+301)
-	add("soon-refresh", tok, encrypt("r"), now.Unix()+300)
+	add("soon-refresh", tok, enc("r"), now.Unix()+300)
 	add("soon-none", tok, "", now.Unix()+10)
 	add("gone-none", tok, nil, now.Unix()-100)
 	add("text-exp", tok, nil, "tomorrow")

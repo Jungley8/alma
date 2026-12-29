@@ -82,7 +82,7 @@ func connRig(t *testing.T) (*Manager, *sql.DB, *fakeAS) {
 
 func addToken(t *testing.T, db *sql.DB, id string, rt any) {
 	t.Helper()
-	if _, err := db.Exec(`INSERT INTO mcp_oauth_tokens (id, server_id, client_id, access_token, refresh_token, token_type, expires_at, last_error, created_at, updated_at) VALUES (?, ?, 'cid', ?, ?, 'Bearer', ?, 'old error', 'x', 'x')`, "r-"+id, id, encrypt("old"), rt, time.Now().Unix()+10); err != nil {
+	if _, err := db.Exec(`INSERT INTO mcp_oauth_tokens (id, server_id, client_id, access_token, refresh_token, token_type, expires_at, last_error, created_at, updated_at) VALUES (?, ?, 'cid', ?, ?, 'Bearer', ?, 'old error', 'x', 'x')`, "r-"+id, id, enc("old"), rt, time.Now().Unix()+10); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -104,7 +104,7 @@ func readToken(t *testing.T, db *sql.DB, id string) tokenCols {
 func TestG163Refresh(t *testing.T) {
 	m, db, f := connRig(t)
 	ctx := context.Background()
-	addToken(t, db, "s", encrypt("r1"))
+	addToken(t, db, "s", enc("r1"))
 	f.mu.Lock()
 	f.token = func(form url.Values) (int, string) {
 		if form.Get("grant_type") != "refresh_token" || form.Get("refresh_token") != "r1" || form.Get("client_id") != "cid" {
@@ -132,7 +132,7 @@ func TestG163Refresh(t *testing.T) {
 
 	// A refresh token the server refuses: the SDK drops the tokens and
 	// starts over, which needs the browser: not here (Node's 'valid').
-	addToken(t, db, "g", encrypt("r2"))
+	addToken(t, db, "g", enc("r2"))
 	f.mu.Lock()
 	f.token = func(url.Values) (int, string) { return 400, `{"error":"invalid_grant","error_description":"expired"}` }
 	f.mu.Unlock()
@@ -151,7 +151,7 @@ func TestG163Refresh(t *testing.T) {
 	}
 
 	// A server error at the token endpoint: no browser either.
-	addToken(t, db, "e", encrypt("r3"))
+	addToken(t, db, "e", enc("r3"))
 	f.mu.Lock()
 	f.token = func(url.Values) (int, string) { return 500, `{"error":"server_error"}` }
 	f.mu.Unlock()
@@ -160,7 +160,7 @@ func TestG163Refresh(t *testing.T) {
 	}
 
 	// Another OAuth error from the metadata: recorded, needs_reauth.
-	addToken(t, db, "c", encrypt("r4"))
+	addToken(t, db, "c", enc("r4"))
 	f.mu.Lock()
 	f.token = func(url.Values) (int, string) {
 		return 400, `{"error":"invalid_scope","error_description":"no such scope"}`
@@ -181,7 +181,7 @@ func TestG163Refresh(t *testing.T) {
 func TestG163ConnAuth(t *testing.T) {
 	m, db, f := connRig(t)
 	ctx := context.Background()
-	addToken(t, db, "s", encrypt("r1"))
+	addToken(t, db, "s", enc("r1"))
 	f.mu.Lock()
 	f.token = func(url.Values) (int, string) {
 		return 200, `{"access_token":"new","token_type":"Bearer","expires_in":60,"refresh_token":"r9"}`
