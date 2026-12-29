@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "id": "linear",
+  "name": "Linear",
+  "description": "Read issues, projects, and teams assigned to you.",
+  "icon": "sf:circle.hexagongrid",
+  "group": "cloud",
+  "driver": "oauth-mcp",
+  "auth": {
+    "kind": "oauth",
+    "readScopes": ["read"],
+    "writeScopes": ["write"],
+    "resource": "https://mcp.linear.app",
+    "authorizationServer": "https://mcp.linear.app",
+    "pkce": "S256"
+  },
+  "endpoint": {
+    "kind": "remote-mcp",
+    "url": "https://mcp.linear.app/mcp"
+  },
+  "riskMap": {
+    "issues.list": "read",
+    "issues.get": "read",
+    "projects.list": "read",
+    "teams.list": "read",
+    "search.issues": "read",
+    "issues.comment": "draft",
+    "issues.create": "commit",
+    "issues.update": "commit"
+  },
+  "triggers": [
+    {
+      "id": "issue-assigned",
+      "title": "Linear · Assigned to you",
+      "description": "Wakes when an issue in a team you pick is assigned to you.",
+      "source": { "kind": "cursor-poll", "provider": "linear.issue", "defaults": { "intervalSec": 120 } },
+      "eventTypes": ["issue.update"],
+      "inputs": [{ "key": "team", "label": "Team key", "type": "string", "pattern": "^[A-Z][A-Z0-9]{1,9}$", "required": true }],
+      "match": {
+        "all": [
+          { "field": "teamKey", "op": "eq", "value": "{{input.team}}" },
+          { "field": "assignee.isViewer", "op": "eq", "value": true },
+          { "field": "stateType", "op": "in", "value": ["triage", "unstarted"] }
+        ]
+      },
+      "dedupeKey": "lin:{{event.id}}:{{event.version}}",
+      "prompt": "A new issue was assigned to you in Linear team {{input.team}}. Read the external event data below and decide what to do first.",
+      "targets": ["thread", "bot"],
+      "filterSchemaVersion": 1
+    }
+  ]
+}

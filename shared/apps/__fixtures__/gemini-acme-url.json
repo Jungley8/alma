@@ -1,0 +1,15 @@
+{
+  "name": "acme-docs",
+  "version": "1.0.0",
+  "description": "Search Acme Docs.",
+  "logo": "assets/logo.svg",
+  "contextFileName": "GEMINI.md",
+  "mcpServers": {
+    "docs": {
+      "httpUrl": "https://mcp.acme.test/mcp",
+      "headers": { "Authorization": "Bearer $ACME_TOKEN" }
+    }
+  },
+  "settings": [{ "name": "token", "envVar": "ACME_TOKEN", "sensitive": true }],
+  "widget": { "type": "iframe", "url": "https://acme.test/widget" }
+}

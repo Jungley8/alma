@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "id": "github",
+  "name": "GitHub",
+  "description": "Read repositories, pull requests, issues, and Actions runs.",
+  "icon": "sf:chevron.left.forwardslash.chevron.right",
+  "group": "cloud",
+  "driver": "oauth-mcp",
+  "auth": {
+    "kind": "oauth",
+    "readScopes": ["read:user", "read:org", "read:project", "notifications"],
+    "writeScopes": ["repo", "gist"],
+    "resource": "https://api.githubcopilot.com/mcp",
+    "authorizationServer": "https://github.com/login/oauth",
+    "pkce": "S256"
+  },
+  "endpoint": {
+    "kind": "remote-mcp",
+    "url": "https://api.githubcopilot.com/mcp"
+  },
+  "riskMap": {
+    "repos.get": "read",
+    "pulls.list": "read",
+    "pulls.get": "read",
+    "issues.list": "read",
+    "issues.get": "read",
+    "actions.list_runs": "read",
+    "search.issues": "read",
+    "issues.comment": "draft",
+    "issues.create": "commit",
+    "pulls.create": "commit",
+    "pulls.merge": "commit"
+  },
+  "triggers": [
+    {
+      "id": "ci-failure",
+      "title": "GitHub · Actions failure",
+      "description": "Wakes when a workflow run on a repository you pick fails.",
+      "source": { "kind": "cursor-poll", "provider": "github.workflow_run", "defaults": { "intervalSec": 60 } },
+      "eventTypes": ["workflow_run"],
+      "inputs": [{ "key": "repo", "label": "Repository", "type": "repo", "required": true }],
+      "match": {
+        "all": [
+          { "field": "action", "op": "eq", "value": "completed" },
+          { "field": "conclusion", "op": "eq", "value": "failure" },
+          { "field": "repo", "op": "eq", "value": "{{input.repo}}" }
+        ]
+      },
+      "dedupeKey": "gh:{{event.type}}:{{event.id}}",
+      "prompt": "GitHub Actions run {{event.id}} on {{input.repo}} ended with {{event.conclusion}}. Read the external event data below and diagnose the failure.",
+      "targets": ["thread", "bot", "room", "herdr"],
+      "filterSchemaVersion": 1
+    },
+    {
+      "id": "review-requested",
+      "title": "GitHub · Review requested",
+      "description": "Wakes when a pull request on a repository you pick asks for your review.",
+      "source": { "kind": "cursor-poll", "provider": "github.pull_request", "defaults": { "intervalSec": 120 } },
+      "eventTypes": ["pull_request"],
+      "inputs": [{ "key": "repo", "label": "Repository", "type": "repo", "required": true }],
+      "match": {
+        "all": [
+          { "field": "action", "op": "eq", "value": "review_requested" },
+          { "field": "repo", "op": "eq", "value": "{{input.repo}}" }
+        ]
+      },
+      "dedupeKey": "gh:{{event.type}}:{{event.id}}:{{event.version}}",
+      "prompt": "A pull request on {{input.repo}} ({{event.url}}) asks for your review. Read the external event data below and summarize what changed.",
+      "targets": ["thread", "bot"],
+      "filterSchemaVersion": 1
+    }
+  ]
+}

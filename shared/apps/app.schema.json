@@ -1,0 +1,348 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alma.app/schemas/connected-app-manifest-v1.json",
+  "title": "Alma Connected App manifest (app.json)",
+  "description": "Single-driver contract for bundled-apps/<id>/app.json and ~/.config/alma/apps/<id>/app.json. One app declares exactly one driver; fallbacks are rejected.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "name", "icon", "group", "driver", "auth", "endpoint", "riskMap"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,62}$" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+    "description": { "type": "string", "maxLength": 200 },
+    "icon": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "group": { "enum": ["local", "cloud"] },
+    "driver": {
+      "enum": ["oauth-mcp", "stdio-mcp", "companion-ipc", "browser-iab", "macos-cu", "native-bridge"]
+    },
+    "auth": { "$ref": "#/$defs/auth" },
+    "endpoint": { "$ref": "#/$defs/endpoint" },
+    "riskMap": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)*$" },
+      "additionalProperties": { "enum": ["read", "draft", "commit"] }
+    },
+    "triggers": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/triggerTemplate" }
+    },
+    "intents": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/intent" }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "required": ["driver"], "properties": { "driver": { "const": "oauth-mcp" } } },
+      "then": { "properties": { "endpoint": { "properties": { "kind": { "const": "remote-mcp" } }, "required": ["kind"] }, "auth": { "$ref": "#/$defs/oauthAuth" } } }
+    },
+    {
+      "if": { "required": ["driver"], "properties": { "driver": { "const": "stdio-mcp" } } },
+      "then": { "properties": { "endpoint": { "properties": { "kind": { "const": "stdio-mcp" } }, "required": ["kind"] }, "auth": { "$ref": "#/$defs/localAuth" } } }
+    },
+    {
+      "if": { "required": ["driver"], "properties": { "driver": { "const": "companion-ipc" } } },
+      "then": { "properties": { "endpoint": { "properties": { "kind": { "const": "ide-ipc" } }, "required": ["kind"] }, "auth": { "$ref": "#/$defs/localAuth" } } }
+    },
+    {
+      "if": { "required": ["driver"], "properties": { "driver": { "const": "browser-iab" } } },
+      "then": { "properties": { "endpoint": { "properties": { "kind": { "const": "browser-iab" } }, "required": ["kind"] }, "auth": { "$ref": "#/$defs/localAuth" } } }
+    },
+    {
+      "if": { "required": ["driver"], "properties": { "driver": { "const": "macos-cu" } } },
+      "then": { "properties": { "endpoint": { "properties": { "kind": { "const": "macos-cu" } }, "required": ["kind"] }, "auth": { "$ref": "#/$defs/localAuth" } } }
+    },
+    {
+      "if": { "required": ["driver"], "properties": { "driver": { "const": "native-bridge" } } },
+      "then": { "properties": { "endpoint": { "properties": { "kind": { "const": "native-bridge" } }, "required": ["kind"] }, "auth": { "$ref": "#/$defs/localAuth" } } }
+    }
+  ],
+  "$defs": {
+    "scope": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 96,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9:._/-]*$",
+      "not": { "enum": ["offline_access", "*"] }
+    },
+    "oauthAuth": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "readScopes", "writeScopes", "pkce"],
+      "properties": {
+        "kind": { "const": "oauth" },
+        "readScopes": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/scope" } },
+        "writeScopes": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/scope" } },
+        "resource": { "type": "string", "pattern": "^https://" },
+        "authorizationServer": { "type": "string", "pattern": "^https://" },
+        "pkce": { "const": "S256" }
+      }
+    },
+    "localAuth": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "readScopes", "writeScopes", "tcc"],
+      "properties": {
+        "kind": { "const": "local" },
+        "readScopes": { "type": "array", "maxItems": 0 },
+        "writeScopes": { "type": "array", "maxItems": 0 },
+        "tcc": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "enum": ["accessibility", "screenCapture", "calendar", "automation"] }
+        }
+      }
+    },
+    "auth": { "oneOf": [{ "$ref": "#/$defs/oauthAuth" }, { "$ref": "#/$defs/localAuth" }] },
+    "endpoint": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "url"],
+          "properties": {
+            "kind": { "const": "remote-mcp" },
+            "url": { "type": "string", "pattern": "^https://" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "command"],
+          "properties": {
+            "kind": { "const": "stdio-mcp" },
+            "command": { "type": "string", "minLength": 1 },
+            "args": { "type": "array", "items": { "type": "string" } },
+            "env": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" } }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "bundleId", "socketName"],
+          "properties": {
+            "kind": { "const": "ide-ipc" },
+            "bundleId": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "socketName": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,62}$" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "origin"],
+          "properties": {
+            "kind": { "const": "browser-iab" },
+            "origin": { "type": "string", "pattern": "^https://" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "bundleId"],
+          "properties": {
+            "kind": { "const": "macos-cu" },
+            "bundleId": { "type": "string", "minLength": 1, "maxLength": 120 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "bundleId", "bridge"],
+          "properties": {
+            "kind": { "const": "native-bridge" },
+            "bundleId": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "bridge": { "enum": ["caltool"] }
+          }
+        }
+      ]
+    },
+    "triggerInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "label", "type"],
+      "properties": {
+        "key": { "type": "string", "pattern": "^[a-z][A-Za-z0-9]{0,31}$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "type": { "enum": ["string", "repo", "enum", "bool", "integer", "glob", "time", "calendar"] },
+        "required": { "type": "boolean" },
+        "default": { "type": ["string", "number", "boolean"] },
+        "choices": { "type": "array", "maxItems": 30, "items": { "type": "string" } },
+        "pattern": { "type": "string", "maxLength": 200 },
+        "placeholder": { "type": "string", "maxLength": 80 },
+        "help": { "type": "string", "maxLength": 200 },
+        "min": { "type": "integer" },
+        "max": { "type": "integer" }
+      }
+    },
+    "triggerSource": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "provider"],
+          "properties": {
+            "kind": { "const": "cursor-poll" },
+            "provider": {
+              "enum": [
+                "github.workflow_run",
+                "github.issue_comment",
+                "github.pull_request",
+                "github.issues",
+                "linear.issue",
+                "gcal.event"
+              ]
+            },
+            "defaults": { "type": "object" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "provider"],
+          "properties": {
+            "kind": { "const": "outbound-ws" },
+            "provider": { "enum": ["slack.socket_mode", "feishu.ws"] },
+            "defaults": { "type": "object" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "watcher"],
+          "properties": {
+            "kind": { "const": "local-watch" },
+            "watcher": { "enum": ["calendar-soon", "path-changed", "herdr-exit"] },
+            "defaults": { "type": "object" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "provider"],
+          "properties": {
+            "kind": { "const": "relay-webhook" },
+            "provider": { "enum": ["github", "stripe", "slack", "generic"] },
+            "syncChallenge": { "type": "boolean" },
+            "defaults": { "type": "object" }
+          }
+        }
+      ]
+    },
+    "triggerMatch": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field", "op"],
+          "properties": {
+            "field": { "type": "string", "pattern": "^[A-Za-z0-9_.]{1,64}$" },
+            "op": {
+              "enum": [
+                "eq",
+                "neq",
+                "in",
+                "nin",
+                "contains",
+                "startsWith",
+                "endsWith",
+                "matches",
+                "exists",
+                "gt",
+                "gte",
+                "lt",
+                "lte"
+              ]
+            },
+            "value": {}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "all": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/triggerMatch" } },
+            "any": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/triggerMatch" } }
+          }
+        }
+      ]
+    },
+    "triggerVerify": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["github", "stripe", "slack", "hmac-sha256", "standard", "token"] },
+        "header": { "type": "string", "pattern": "^[A-Za-z0-9-]{1,40}$" },
+        "toleranceSec": { "type": "integer", "minimum": 60, "maximum": 600 },
+        "challengeResponse": { "type": "boolean" }
+      }
+    },
+    "triggerTemplate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "source", "eventTypes", "dedupeKey", "prompt", "targets"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,62}$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "description": { "type": "string", "maxLength": 200 },
+        "source": { "$ref": "#/$defs/triggerSource" },
+        "eventTypes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]{1,62}$" }
+        },
+        "inputs": {
+          "type": "array",
+          "maxItems": 12,
+          "items": { "$ref": "#/$defs/triggerInput" }
+        },
+        "match": { "$ref": "#/$defs/triggerMatch" },
+        "dedupeKey": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "prompt": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "targets": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["thread", "bot", "room", "herdr"] }
+        },
+        "limits": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 1 } },
+        "verify": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/triggerVerify" }] },
+        "filterSchemaVersion": { "const": 1 }
+      }
+    },
+    "intentParam": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "urlSafe"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z][A-Za-z0-9]{0,31}$" },
+        "required": { "type": "boolean" },
+        "pattern": { "type": "string", "maxLength": 200 },
+        "maxLength": { "type": "integer", "minimum": 1, "maximum": 1024 },
+        "urlSafe": { "const": true }
+      }
+    },
+    "intent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "verb", "urlTemplate", "schemes", "params"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,62}$" },
+        "verb": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "urlTemplate": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "schemes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9+.-]*$" }
+        },
+        "bundleId": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "params": { "type": "array", "items": { "$ref": "#/$defs/intentParam" } }
+      }
+    }
+  }
+}
