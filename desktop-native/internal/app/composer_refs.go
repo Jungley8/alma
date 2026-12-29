@@ -705,14 +705,19 @@ func (a *App) cmpRefKey(key string, k ui.TextKey) bool {
 			s.sel = 0
 		}
 		if s.sel < off {
-			// The Connected apps rows are synchronous: always fresh.
-			st, _ := k.Selection()
-			if t, at, ok := a.appsAtPick(key, s.apps[s.sel], k.Text(), st); ok {
-				k.SetText(t)
-				a.draft[key] = t
-				a.cmp.caret, a.cmp.caretKey = at, key
+			if !cmpRefMultiMods(k.Mods) {
+				// The Connected apps rows are synchronous: always fresh.
+				st, _ := k.Selection()
+				if t, at, ok := a.appsAtPick(key, s.apps[s.sel], k.Text(), st); ok {
+					k.SetText(t)
+					a.draft[key] = t
+					a.cmp.caret, a.cmp.caretKey = at, key
+				}
+				break
 			}
-			break
+			// ⇧/⌘/⌃-Enter adds a reference, not an app: it takes the first
+			// reference row under the Connected apps group.
+			s.sel = off
 		}
 		row := s.flat[s.sel-off]
 		// Stale candidates from an earlier query (debounce pending or request
