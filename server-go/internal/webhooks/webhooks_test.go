@@ -337,3 +337,49 @@ func TestSlackChallengeAndListener(t *testing.T) {
 		t.Fatal("still listening")
 	}
 }
+
+// Without ALMA_SAFE_STORAGE_KEY nothing is persisted in the clear: a trigger
+// with a secret cannot be saved, and a sealed trigger loaded without the key
+// never verifies a delivery (fail closed, 401).
+func TestSecretsFailClosedWithoutKey(t *testing.T) {
+	path := t.TempDir() + "/webhooks.json"
+	deliver := func(context.Context, Work) (string, error) { return "thread-1", nil }
+
+	withKey := &Service{Path: path, Now: func() time.Time { return now0 },
+		Key: func() []byte { return testWebhookKey }, Deliver: deliver}
+	reg := router.New("")
+	withKey.Register(reg)
+	t.Cleanup(withKey.Close)
+
+	created := routetest.Obj(t, reg, "POST", "/api/webhooks", `{"name":"gh","verify":"github","events":["push"]}`, 201)
+	secret, _ := created.Val("secret").(string)
+	if len(secret) != 64 {
+		t.Fatalf("create: %v", created)
+	}
+
+	noKey := &Service{Path: path, Now: func() time.Time { return now0 }, Deliver: deliver}
+	reg2 := router.New("")
+	noKey.Register(reg2)
+	t.Cleanup(noKey.Close)
+
+	// A new trigger cannot be saved: the write fails, and the file holds no
+	// secret in the clear (neither the old one nor the refused one).
+	routetest.Want(t, reg2, "POST", "/api/webhooks", `{"name":"other"}`, 500)
+	if b, err := os.ReadFile(path); err != nil || strings.Contains(string(b), secret) {
+		t.Fatalf("webhooks.json after a refused save (%v): %s", err, b)
+	}
+
+	// The sealed trigger is still there, but its secret cannot be opened: a
+	// delivery signed with it does not verify.
+	body := `{"ref":"refs/heads/main"}`
+	r := httptest.NewRequest("POST", "/hooks/gh", strings.NewReader(body))
+	r.Header.Set("X-GitHub-Event", "push")
+	r.Header.Set("X-GitHub-Delivery", "d-nokey")
+	r.Header.Set("X-Hub-Signature-256", Sign(secret, []byte(body)))
+	w := httptest.NewRecorder()
+	noKey.hookHandler().ServeHTTP(w, r)
+	noKey.Wait()
+	if w.Code != 401 {
+		t.Fatalf("delivery without the key: %d %s", w.Code, w.Body)
+	}
+}
