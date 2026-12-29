@@ -381,7 +381,8 @@ func (a *App) qwQcBody(c *ui.Context, p *theme.Palette) {
 			ts := a.state(a.current)
 			a.msgAboveComposer(c, p, ts)
 		}
-		a.hbChip(c, p) // hb_chip.go
+		a.qcPeerPill(c, p) // apps_qc.go: edge-latched peer snapshot (read only)
+		a.hbChip(c, p)     // hb_chip.go
 		a.composer(c, p, false)
 	})
 }

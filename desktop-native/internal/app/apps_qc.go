@@ -5,6 +5,10 @@ import (
 	"encoding/hex"
 	"os"
 	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/yetone/alma/desktop-native/internal/theme"
 )
 
 // Quick Chat's edge-latched peer snapshot (g0-ui-spec.md §6): the
@@ -16,13 +20,13 @@ import (
 
 // QcPeerSnapshot is the latched external window context.
 type QcPeerSnapshot struct {
-	DeviceID       string `json:"deviceId"`
-	BundleID       string `json:"bundleId"`
-	PID            int    `json:"pid"`
-	CGWindowID     int    `json:"cgWindowId"`
-	WindowTitle    string `json:"windowTitle"`
-	FilePath       string `json:"filePath"`
-	SnapshotSha256 string `json:"snapshotSha256"`
+	DeviceID       string    `json:"deviceId"`
+	BundleID       string    `json:"bundleId"`
+	PID            int       `json:"pid"`
+	CGWindowID     int       `json:"cgWindowId"`
+	WindowTitle    string    `json:"windowTitle"`
+	FilePath       string    `json:"filePath"`
+	SnapshotSha256 string    `json:"snapshotSha256"`
 	CapturedAt     time.Time `json:"capturedAt"`
 
 	// AppName is the human name of the app for labels; Closed marks the
@@ -37,12 +41,25 @@ const qcAlmaBundle = "ai.alma.desktop"
 // snapshot, or nil when there is none (or the front app is Alma itself).
 var qcCapturePeer = qcCapturePeerOS
 
+// qcPeerDeviceID is the paired host the snapshot comes from: the desktop
+// app is its own host; the Web UI has none until it pairs one.
+func qcPeerDeviceID() string {
+	if webBuild {
+		return ""
+	}
+	return "local"
+}
+
 func qcCapturePeerOS() *QcPeerSnapshot {
+	if qcPeerDeviceID() == "" {
+		return nil // Web UI with no paired host: no capture, no pill
+	}
 	f := hbFrontFn(hbFrontTimeoutMs)
 	if f == nil || hbIsOwnApp(f, os.Getpid()) {
 		return nil
 	}
 	snap := &QcPeerSnapshot{
+		DeviceID:    qcPeerDeviceID(),
 		BundleID:    hbDeref(f.BundleID),
 		WindowTitle: hbDeref(f.WindowTitle),
 		AppName:     hbDeref(f.AppName),
@@ -94,7 +111,31 @@ func (a *App) qcLatchPeer() {
 
 // qcSnapshot returns the latched snapshot. It never captures.
 func (a *App) qcSnapshot() *QcPeerSnapshot {
+	if a.qw.quick && a.qw.parent != nil {
+		return a.qw.parent.appsUI().qcSnap // the float reads the main App's latch
+	}
 	return a.appsUI().qcSnap
+}
+
+// qcPeerInvalidate degrades the latched peer: its window closed (or moved)
+// while the float lives. The pill stays with "<App> · Window closed" and an
+// OK button; nothing is captured again.
+func (a *App) qcPeerInvalidate() {
+	if a.qw.quick && a.qw.parent != nil {
+		a = a.qw.parent
+	}
+	if st := a.appsUI(); st.qcSnap != nil {
+		st.qcSnap.Closed = true
+	}
+}
+
+// qcPeerDismiss closes the peer pill (its OK button): the latch is dropped
+// and the pill goes away without a recapture.
+func (a *App) qcPeerDismiss() {
+	if a.qw.quick && a.qw.parent != nil {
+		a = a.qw.parent
+	}
+	a.appsUI().qcSnap = nil
 }
 
 // qcPeerTitle is the label Quick Chat's pill shows for the latched peer:
@@ -113,4 +154,38 @@ func (a *App) qcPeerTitle() string {
 		return name + " · Window closed"
 	}
 	return name
+}
+
+// qcPeerPill is the float's peer pill: the latched window the user was in
+// before the hotkey. It reads the latch only — rendering never captures,
+// so the "frontmost app" can never become Alma itself.
+func (a *App) qcPeerPill(c *ui.Context, p *theme.Palette) {
+	if !a.qwQuickChat() {
+		return
+	}
+	snap := a.qcSnapshot()
+	if snap == nil {
+		return
+	}
+	row := ui.Row(c.Key("qc-peer-pill")).Margin(3.25, 6.5, 3.25, 6.5).Gap(6.5).AlignItems(ui.Center).
+		Radius(radiusMd).Border(1, p.Border).Background(p.Muted.Alpha(0.4)).Padding(4.875, 6.5)
+	row.Children(func() {
+		ui.Icon(c, appIcon("editor")).Size(14, 14).Shrink(0).TextColor(p.MutedForeground)
+		ui.Text(c, a.qcPeerTitle()).FontSize(textXs).LineHeight(1.25).FontWeight(500).TextColor(p.Foreground).
+			Grow(1).Shrink(1).MinWidth(0).MaxLines(1).Ellipsis("…")
+		if snap.Closed {
+			if sButton(c.Key("qc-peer-ok"), p, btnOutlineSm, "OK", false).Clicked() {
+				a.qcPeerDismiss()
+			}
+			return
+		}
+		x := ui.ButtonBase(c.Key("qc-peer-x")).Padding(3.25).Radius(radiusXs).Shrink(0).Label("Dismiss")
+		if x.Hovered() {
+			x.Background(p.Muted)
+		}
+		x.Children(func() { ui.Icon(c, luX).Size(11.375, 11.375).TextColor(p.MutedForeground) })
+		if x.Clicked() {
+			a.qcPeerDismiss()
+		}
+	})
 }
