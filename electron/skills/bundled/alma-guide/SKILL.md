@@ -155,6 +155,7 @@ Sections, top to bottom, with what each holds:
 - **Computer use** — let Alma see and operate this computer.
 - **Appshots** — screenshots of other apps Alma can attach.
 - **MCP servers** — add, edit and turn on Model Context Protocol servers.
+- **Connected Apps** — the apps Alma can read from (an editor, a terminal, Notes, GitHub, Linear, Slack) and what it may read in each. Read-only in this release.
 - **Skills** — bundled and installed skills; turn each on or off, install
   more.
 - **Plugins** — installed plugins, marketplace, and **Create with AI** (or use the bundled `plugin-creator` skill in chat to build custom plugins from natural language).
@@ -228,6 +229,7 @@ The search field at the top of Settings filters sections by name.
 | Next thread / Previous thread | Ctrl+Tab / Ctrl+Shift+Tab |
 | Back / Forward | Cmd+[ / Cmd+] |
 | Stash message | Cmd+S |
+| Retry interrupted turn | F5 |
 | Command palette | Cmd+K |
 | Choose model | Cmd+Shift+M |
 | Reasoning effort | Cmd+Shift+E |
