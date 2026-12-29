@@ -183,8 +183,8 @@ func TestStatusCardsNoRawError(t *testing.T) {
 	cases := map[string]string{
 		"needs_signin":     "Sign in",
 		"reauth_required":  "Sign in",
-		"needs_permission": "Open Settings",
-		"ax_not_granted":   "Open Settings",
+		"needs_permission": "Open System Settings",
+		"ax_not_granted":   "Open System Settings",
 		"host_offline":     "OK",
 	}
 	for code, button := range cases {

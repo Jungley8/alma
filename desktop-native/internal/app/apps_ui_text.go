@@ -16,7 +16,9 @@ const (
 	appTextDisconnect   = "Disconnect"
 	appTextSignIn       = "Sign in"
 	appTextOpenSettings = "Open Settings"
-	appTextOK           = "OK"
+	// The conversation card names the system pane it opens (spec §4).
+	appTextOpenSystemSettings = "Open System Settings"
+	appTextOK                 = "OK"
 )
 
 func appBadgeText(st AppStatus) string {
@@ -78,7 +80,7 @@ func appStatusCardFor(code, appName string) (title, body, button string) {
 	case "needs_signin", "reauth_required", "unauthorized":
 		return "Connect " + appName, "Alma needs your sign-in to read this app.", appTextSignIn
 	case "needs_permission", "ax_not_granted", "sc_not_granted", "automation_denied":
-		return "Allow access to " + appName, "Alma needs permission to read this window.", appTextOpenSettings
+		return "Allow access to " + appName, "Alma needs permission to read this window.", appTextOpenSystemSettings
 	case "host_offline":
 		return appName + " is not available", "Open Alma on the Mac you paired to use this app.", appTextOK
 	}
