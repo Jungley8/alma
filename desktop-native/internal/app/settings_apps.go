@@ -1,6 +1,8 @@
 package app
 
 import (
+	"strconv"
+
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yetone/alma/desktop-native/internal/i18n"
@@ -10,7 +12,7 @@ import (
 // The Connected Apps section (design/connected-apps/g0-ui-spec.md, screen A):
 // two groups of app cards, each with a status badge and one action, and a
 // 360px drawer that says what Alma can read and how many events exist.
-// The cards come from appsMockSource until the 只读 gateway lands.
+// The cards come from appsMockSource until the read-only gateway lands.
 
 func init() { settingsPages["apps"] = (*App).settingsApps }
 
@@ -21,27 +23,50 @@ type appsState struct {
 func appIcon(key string) *ui.SVG {
 	switch key {
 	case "editor":
-		return snPlug
+		return apIFileCode
 	case "terminal":
-		return snCpu
+		return apITerminal
 	case "notes":
-		return snCamera
+		return pjiBookmark
 	case "github":
-		return snGitBranch
+		return cviGitBranch
 	case "linear":
-		return snSparkles
+		return siWsKindListChecks
+	case "slack":
+		return pjiMessageSquareText
 	}
-	return snGlobe
+	return snPlug
 }
 
+// appBadgeColor is the badge's semantic tone: success for connected,
+// warning for the two that need the person, muted otherwise. No new
+// colour: plEmerald / d6Amber are the existing semantic helpers.
 func appBadgeColor(p *theme.Palette, st AppStatus) ui.Color {
 	switch st {
 	case appConnected:
-		return p.Primary
+		return plEmerald(p)
 	case appNeedsSignin, appNeedsPermission:
-		return ui.Hex("#f59e0b")
+		return d6Amber(p)
 	}
 	return p.MutedForeground
+}
+
+// appsBadge is the status pill: the word on a light wash of its tone.
+func appsBadge(c *ui.Context, p *theme.Palette, st AppStatus) ui.Element {
+	label := appBadgeText(st)
+	col := appBadgeColor(p, st)
+	return ui.Row(c).Shrink(0).Padding(1, 6).Radius(999).Background(col.Alpha(0.12)).Children(func() {
+		ui.Text(c, label).FontSize(textXs).LineHeight(lhXs).FontWeight(500).TextColor(col)
+	})
+}
+
+// appActionVariant: the status card's one button — Disconnect is the
+// secondary button, the rest are primary.
+func appActionVariant(st AppStatus) btnVariant {
+	if st == appConnected {
+		return btnOutlineSm
+	}
+	return btnPrimary
 }
 
 func (a *App) settingsApps(c *ui.Context, p *theme.Palette) {
@@ -87,7 +112,7 @@ func (a *App) settingsApps(c *ui.Context, p *theme.Palette) {
 }
 
 func (a *App) appsCard(c *ui.Context, p *theme.Palette, st *appsState, card AppCard) {
-	box := sgCardBox(c, p).Padding(sgPadY(), sgCardPadX).Gap(sgStackY).Grow(1).MinWidth(260)
+	box := sgCardBox(c, p).Padding(sgPadY(), sgCardPadX).Gap(sgStackY).Grow(1).Basis(260).MinWidth(260)
 	box.OnClick(func() { st.sel = card.ID })
 	if st.sel == card.ID {
 		box.Border(sgRule, p.Primary)
@@ -97,22 +122,19 @@ func (a *App) appsCard(c *ui.Context, p *theme.Palette, st *appsState, card AppC
 			ui.Icon(c, appIcon(card.Icon)).Size(32, 32).TextColor(p.Foreground)
 			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 				ui.Text(c, card.Name).FontSize(textSm).FontWeight(500).LineHeight(lhSm).TextColor(p.Foreground)
-				ui.Text(c, card.Subtitle).FontSize(textXs).LineHeight(lhXs).TextColor(p.MutedForeground).MaxLines(1)
+				ui.Text(c, card.Subtitle).FontSize(textXs).LineHeight(lhXs).TextColor(p.MutedForeground).MaxLines(1).Ellipsis("…")
 			})
 		})
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 			if badge := appBadgeText(card.Status); badge != "" {
-				ui.Text(c, badge).FontSize(textXs).LineHeight(lhXs).TextColor(appBadgeColor(p, card.Status))
+				appsBadge(c, p, card.Status)
 			} else {
 				ui.Box(c)
 			}
-			if sButton(c.Key("apps-act-"+card.ID), p, btnOutlineSm, appActionLabel(card.Status), false).Clicked() {
+			if sButton(c.Key("apps-act-"+card.ID), p, appActionVariant(card.Status), appActionLabel(card.Status), false).Clicked() {
 				st.sel = card.ID
 			}
 		})
-		if ui.Box(c.Key("apps-open-" + card.ID)).Absolute().Clicked() {
-			st.sel = card.ID
-		}
 	})
 }
 
@@ -126,35 +148,45 @@ func (a *App) appsDrawer(c *ui.Context, p *theme.Palette, st *appsState, card Ap
 		}
 		root.Children(func() {
 			back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
-			back.Background(ui.RGBA(0, 0, 0, 0.25))
+			back.Background(p.Foreground.Alpha(0.08))
 			if back.Clicked() {
 				st.sel = ""
 			}
 			panel := ui.Column(c.Key("apps-drawer")).Absolute().Right(0).Top(0).Bottom(0).Width(360).
-				Background(p.Card).Border(sgRule, p.Border).Padding(sgPadY(), sgCardPadX).Gap(sgCardGap)
+				Background(p.Card).Border(sgRule, p.Border).Padding(16, 16, 16, 16).Gap(16).Label("App details")
 			panel.Children(func() {
 				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Icon(c, appIcon(card.Icon)).Size(32, 32).TextColor(p.Foreground)
 					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 						ui.Text(c, card.Name).FontSize(textSm).FontWeight(500).LineHeight(lhSm).TextColor(p.Foreground)
 						if badge := appBadgeText(card.Status); badge != "" {
-							ui.Text(c, badge).FontSize(textXs).LineHeight(lhXs).TextColor(appBadgeColor(p, card.Status))
+							appsBadge(c, p, card.Status)
 						}
 					})
-					if sButton(c.Key("apps-drawer-act-"+card.ID), p, btnOutlineSm, appActionLabel(card.Status), false).Clicked() {
+					if sButton(c.Key("apps-drawer-act-"+card.ID), p, appActionVariant(card.Status), appActionLabel(card.Status), false).Clicked() {
 						st.sel = ""
 					}
 				})
-				sGroup(c, p, T("settings.apps.canRead", "What Alma can read"), func() {
-					sRow(c.Key("apps-drawer-read"), p, T("settings.apps.canReadRow", "This app's content"), T("settings.apps.canReadDesc", "Alma reads the app you name in a chat."), nil)
+				ui.Column(c).Gap(6).Children(func() {
+					mgLabelText(c, p, T("settings.apps.canRead", "What Alma can read")).FontSize(12).LineHeight(1.4)
+					ui.Text(c, appCanRead(card.ID)).FontSize(textSm).LineHeight(lhSm).TextColor(p.Foreground)
 				})
-				sGroup(c, p, T("settings.apps.events", "App events"), func() {
-					sRow(c.Key("apps-drawer-events"), p,
-						T("settings.apps.eventsCount", "Events ({{n}})", "n", card.TriggerCount),
-						T("settings.apps.eventsLater", "Available in a later release"), nil)
+				ui.Column(c).Gap(6).Children(func() {
+					mgLabelText(c, p, T("settings.apps.events", "App events")).FontSize(12).LineHeight(1.4)
+					row := ui.Row(c.Key("apps-drawer-events")).FillWidth().Gap(8).AlignItems(ui.Center).Opacity(0.6).Children(func() {
+						ui.Text(c, T("settings.apps.eventsCount", "Events ({{n}})", "n", strconv.Itoa(card.TriggerCount))).
+							FontSize(textSm).LineHeight(lhSm).TextColor(p.MutedForeground).Grow(1)
+						ui.Text(c, T("settings.apps.eventsLater", "Available in a later release")).
+							FontSize(12).LineHeight(1.4).TextColor(p.MutedForeground).Shrink(0)
+					})
+					_ = row
 				})
-				sGroup(c, p, T("settings.apps.details", "Details"), func() {
-					sRow(c.Key("apps-drawer-connect"), p, T("settings.apps.connectedOn", "Connected"), card.Subtitle, nil)
+				ui.Column(c).Gap(6).Children(func() {
+					mgLabelText(c, p, T("settings.apps.details", "Details")).FontSize(12).LineHeight(1.4)
+					if when := appConnectedOn(card.ID); when != "" {
+						ui.Text(c, when).FontSize(textXs).LineHeight(lhXs).TextColor(p.MutedForeground)
+					}
+					ui.Text(c, appAccessLine(card.ID)).FontSize(textXs).LineHeight(lhXs).TextColor(p.MutedForeground)
 				})
 			})
 		})

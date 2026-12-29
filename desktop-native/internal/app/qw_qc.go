@@ -74,7 +74,9 @@ func (a *App) qwQcToggle() {
 		q.win.Hide()
 		return
 	}
-	a.hbCaptureThen(func() { q.win.Show(); q.win.Focus(); q.app.qwQcFocusSoon() }) // hb_chip.go; qw_a3.go
+	a.qcHotkeyEdge(func() { // apps_qc.go: latch the previous window before focus
+		a.hbCaptureThen(func() { q.win.Show(); q.win.Focus(); q.app.qwQcFocusSoon() }) // hb_chip.go; qw_a3.go
+	})
 }
 
 type qwQcSize struct {
@@ -173,7 +175,9 @@ func (a *App) qwQcCreate() {
 	child.Connect(a.client.Base)
 	// gb1_analytics.go: quick_chat_opened + $pageview
 	a.gb1QcOpened(child)
-	a.hbCaptureThen(func() { win.Show(); win.Focus() }) // hb_chip.go
+	a.qcHotkeyEdge(func() { // apps_qc.go: latch the previous window before focus
+		a.hbCaptureThen(func() { win.Show(); win.Focus() }) // hb_chip.go
+	})
 }
 
 // setClick is quick-chat-set-clickthrough: the panel stays visible but

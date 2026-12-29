@@ -98,3 +98,69 @@ func appHasForbiddenWord(s string) bool {
 	}
 	return false
 }
+
+// appCanRead is the drawer's "What Alma can read" sentence: plain words,
+// one short sentence.
+func appCanRead(id string) string {
+	switch id {
+	case "editor":
+		return "Alma reads the file you are working on."
+	case "terminal":
+		return "Alma reads the text you select in the terminal."
+	case "notes":
+		return "Alma reads the note you have open."
+	case "github":
+		return "Alma reads issues and pull requests you can see."
+	case "linear":
+		return "Alma reads issues in your workspace."
+	case "slack":
+		return "Alma reads messages in the channels you pick."
+	}
+	return "Alma reads the content you pick."
+}
+
+// appAccessLine is the drawer's Details access line, in plain words —
+// never a raw scope string.
+func appAccessLine(id string) string {
+	switch id {
+	case "editor", "terminal", "notes":
+		return "Read the window you pick"
+	case "github":
+		return "Read issues and pull requests"
+	case "linear":
+		return "Read issues and projects"
+	case "slack":
+		return "Read channels and messages"
+	}
+	return "Read only"
+}
+
+// appConnectedOn is the drawer's Details connection time line.
+func appConnectedOn(id string) string {
+	switch id {
+	case "editor":
+		return "Today at 9:12"
+	case "github":
+		return "Yesterday at 16:40"
+	case "terminal":
+		return "Not connected yet"
+	case "linear":
+		return "Sign in to reconnect"
+	}
+	return ""
+}
+
+// appAtMenuTail is the @ menu row's trailing hint: Connect… for an app
+// that is not connected yet, empty for one that is.
+func appAtMenuTail(st AppStatus) string {
+	if st == appNotConnected || st == appNeedsSignin {
+		return "Connect…"
+	}
+	return ""
+}
+
+// appAtMenuDisabled marks the rows the @ menu greys out: an app that
+// needs a system permission cannot be picked until it is granted.
+func appAtMenuDisabled(st AppStatus) bool {
+	return st == appNeedsPermission
+}

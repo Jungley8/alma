@@ -1,8 +1,55 @@
 package app
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
 
+	"github.com/egoist/mygo/ui"
+
+	"github.com/yetone/alma/desktop-native/internal/theme"
+)
+
+func appUIDraw(tt *ui.Tester) {
+	for i := 0; i < 10; i++ {
+		tt.Advance(8 * time.Millisecond)
+		tt.Frame()
+	}
+}
+
+func appUIHas(tt *ui.Tester, s string) bool { return tt.HasText(s) }
+
+// TestConnectedAppsStates draws screen A: the four status states each
+// show the badge and the one action from the spec table, and a card's
+// drawer shows What Alma can read, App events and Details.
 func TestConnectedAppsStates(t *testing.T) {
+	a := New()
+	p := theme.Light()
+	tt := ui.NewTester(func(c *ui.Context) { a.settingsApps(c, p) }, 980, 720)
+	appUIDraw(tt)
+	for _, want := range []string{
+		"Connected Apps",
+		"Connect the apps you use. Alma asks before it changes anything.",
+		"Apps on this computer", "Cloud services",
+		"Editor", "Terminal", "Notes", "GitHub", "Linear", "Slack",
+		"Connected", "Disconnect", "Sign in again", "Sign in",
+		"Permission needed", "Open Settings", "Connect",
+	} {
+		if !appUIHas(tt, want) {
+			t.Errorf("screen A missing %q; texts %q", want, tt.Texts())
+		}
+	}
+
+	// The drawer of a connected app.
+	a.sw.pages = map[string]any{"apps": &appsState{sel: "github"}}
+	td := ui.NewTester(func(c *ui.Context) { a.settingsApps(c, p) }, 980, 720)
+	appUIDraw(td)
+	for _, want := range []string{"What Alma can read", "App events", "Events (3)", "Available in a later release", "Details", "Read issues and pull requests"} {
+		if !appUIHas(td, want) {
+			t.Errorf("drawer missing %q; texts %q", want, td.Texts())
+		}
+	}
+	// The text-level table stays as the spec table.
 	want := map[AppStatus]struct{ badge, action string }{
 		appNotConnected:    {"", "Connect"},
 		appConnected:       {"Connected", "Disconnect"},
@@ -19,68 +66,277 @@ func TestConnectedAppsStates(t *testing.T) {
 	}
 }
 
+// appPillProbe draws the pill over a labelled body; the body's top is
+// the pill's height.
+func appPillProbe(a *App, p *theme.Palette) *ui.Tester {
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Children(func() {
+			a.appsPill(c, p, "k")
+			ui.Box(c.Key("apps-body")).Label("composer body").Height(20)
+		})
+	}, 420, 120)
+	appUIDraw(tt)
+	return tt
+}
+
+// TestPillHiddenWithoutWindow: with no paired window the pill takes no
+// height at all, and with one it shows the file and the line count.
 func TestPillHiddenWithoutWindow(t *testing.T) {
-	if appPillShown(false, true) {
-		t.Error("pill shown without a paired window")
+	a := New()
+	p := theme.Light()
+	tt := appPillProbe(a, p)
+	if _, ok := tt.Find("App context pill"); ok {
+		t.Error("pill drawn with no paired window")
 	}
-	if !appPillShown(true, true) {
-		t.Error("pill hidden with a paired window")
+	if body, ok := tt.Find("composer body"); !ok || body.Y != 0 {
+		t.Errorf("hidden pill still takes space: body at %v (ok=%v)", body, ok)
+	}
+
+	a.appsUI().paired = true
+	a.appsUI().file = "app.tsx"
+	a.appsUI().lines = 12
+	t2 := appPillProbe(a, p)
+	if _, ok := t2.Find("App context pill"); !ok {
+		t.Fatalf("paired pill not drawn: %q", t2.Texts())
+	}
+	if body, ok := t2.Find("composer body"); !ok || body.Y < appsPillH {
+		t.Errorf("shown pill takes %v, want >= %d", body.Y, appsPillH)
+	}
+	for _, want := range []string{"app.tsx · Selected 12 lines", "Switch"} {
+		if !appUIHas(t2, want) {
+			t.Errorf("pill missing %q: %q", want, t2.Texts())
+		}
+	}
+	// 0 lines reads No selection; × detaches it and the row goes away.
+	a.appsUI().lines = 0
+	if t3 := appPillProbe(a, p); !appUIHas(t3, "app.tsx · No selection") {
+		t.Errorf("0 lines: %q", t3.Texts())
+	}
+	a.appsUI().detached = true
+	t4 := appPillProbe(a, p)
+	if _, ok := t4.Find("App context pill"); ok {
+		t.Error("detached pill still drawn")
+	}
+	if body, ok := t4.Find("composer body"); !ok || body.Y != 0 {
+		t.Errorf("detached pill still takes space: %v", body)
 	}
 }
 
+// TestPillHiddenOnWeb: on the web build with no paired host the pill is
+// the same hidden row; with a paired host it shows.
 func TestPillHiddenOnWeb(t *testing.T) {
-	if appPillShown(true, false) {
-		t.Error("pill shown on the web build with no paired host")
+	a := New()
+	p := theme.Light()
+	a.appsUI().paired = true
+	a.appsUI().file = "app.tsx"
+	a.appsUI().lines = 3
+	a.appsUI().web = true
+	tt := appPillProbe(a, p)
+	if _, ok := tt.Find("App context pill"); ok {
+		t.Error("pill drawn on the web build with no paired host")
+	}
+	if body, ok := tt.Find("composer body"); !ok || body.Y != 0 {
+		t.Errorf("hidden pill still takes space: %v", body)
+	}
+	a.appsUI().deviceID = "host-1"
+	t2 := appPillProbe(a, p)
+	if _, ok := t2.Find("App context pill"); !ok {
+		t.Fatal("pill hidden on the web build with a paired host")
 	}
 }
 
+// TestAtMenuGroupsOrder: the @ menu lists the Connected apps group
+// first, with a Connect… tail on the apps that are not connected.
 func TestAtMenuGroupsOrder(t *testing.T) {
 	if len(appAtMenuGroups) < 2 || appAtMenuGroups[0] != "Connected apps" || appAtMenuGroups[1] != "References" {
 		t.Fatalf("group order = %v", appAtMenuGroups)
 	}
+	a := New()
+	p := theme.Light()
+	s := &cmpRefState{apps: appsMockSource().Cards()}
+	text := "@"
+	tt := ui.NewTester(func(c *ui.Context) {
+		a.appsAtMenuSection(c, p, s, "k", &text, func(string, int, bool) {})
+	}, 400, 320)
+	appUIDraw(tt)
+	texts := tt.Texts()
+	if len(texts) == 0 || texts[0] != "Connected apps" {
+		t.Fatalf("first group = %q, want Connected apps (%q)", firstOrEmpty(texts), texts)
+	}
+	for _, want := range []string{"Editor", "Terminal", "Notes", "GitHub", "Linear", "Slack", "Connect…"} {
+		if !appUIHas(tt, want) {
+			t.Errorf("@ menu missing %q: %q", want, texts)
+		}
+	}
 }
 
+func firstOrEmpty(s []string) string {
+	if len(s) == 0 {
+		return ""
+	}
+	return s[0]
+}
+
+// TestStatusCardsNoRawError: each of the three M1 status cards draws
+// its title, its one button, and no internal word.
 func TestStatusCardsNoRawError(t *testing.T) {
-	for _, code := range []string{"needs_signin", "reauth_required", "needs_permission", "ax_not_granted", "host_offline", "not_implemented_m1"} {
-		title, body, button := appStatusCardFor(code, "GitHub")
-		for _, s := range []string{title, body, button} {
-			if appHasForbiddenWord(s) {
-				t.Errorf("%s card text %q has a forbidden word", code, s)
+	cases := map[string]string{
+		"needs_signin":     "Sign in",
+		"reauth_required":  "Sign in",
+		"needs_permission": "Open Settings",
+		"ax_not_granted":   "Open Settings",
+		"host_offline":     "OK",
+	}
+	for code, button := range cases {
+		a := New()
+		p := theme.Light()
+		tt := ui.NewTester(func(c *ui.Context) { a.appsStatusCard(c, p, code, "GitHub") }, 420, 200)
+		appUIDraw(tt)
+		if !appUIHas(tt, button) {
+			t.Errorf("%s card missing button %q: %q", code, button, tt.Texts())
+		}
+		for _, tx := range tt.Texts() {
+			if appHasForbiddenWord(tx) {
+				t.Errorf("%s card shows %q", code, tx)
 			}
 		}
-		if button == "" {
-			t.Errorf("%s card has no button", code)
+		_, _, b := appStatusCardFor(code, "GitHub")
+		if b != button {
+			t.Errorf("%s button = %q, want %q", code, b, button)
 		}
 	}
 }
 
+// TestNoWriteApprovalCardInM1: M1 has no write-approval card; a refused
+// write renders the "not available" style and never says 403.
 func TestNoWriteApprovalCardInM1(t *testing.T) {
-	title, body, button := appStatusCardFor("not_implemented_m1", "GitHub")
-	if title == "Confirm this change" {
-		t.Error("M1 rendered the write approval card")
+	a := New()
+	p := theme.Light()
+	for _, code := range []string{"needs_signin", "needs_permission", "host_offline"} {
+		tt := ui.NewTester(func(c *ui.Context) { a.appsStatusCard(c, p, code, "Notes") }, 420, 200)
+		appUIDraw(tt)
+		if appUIHas(tt, "Confirm this change") {
+			t.Errorf("%s card is the write approval card", code)
+		}
 	}
-	if button != "OK" || title != "This action is not available yet." {
-		t.Errorf("not available card = %q / %q", title, button)
+	tt := ui.NewTester(func(c *ui.Context) { a.appsStatusCard(c, p, "not_implemented_m1", "Notes") }, 420, 200)
+	appUIDraw(tt)
+	if !appUIHas(tt, "This action is not available yet.") || !appUIHas(tt, "OK") {
+		t.Errorf("not available card: %q", tt.Texts())
 	}
-	if appHasForbiddenWord(body) || appHasForbiddenWord(title) {
-		t.Error("not available card leaks an internal word")
+	for _, tx := range tt.Texts() {
+		if strings.Contains(tx, "403") || strings.Contains(tx, "not_implemented_m1") || appHasForbiddenWord(tx) {
+			t.Errorf("not available card leaks %q", tx)
+		}
 	}
 }
 
+// TestNoForbiddenWords draws every screen and checks none of their
+// text says an internal word.
 func TestNoForbiddenWords(t *testing.T) {
+	a := New()
+	p := theme.Light()
+	a.appsUI().paired = true
+	a.appsUI().file = "app.tsx"
+	a.appsUI().lines = 2
+
+	var all []string
+	ts := ui.NewTester(func(c *ui.Context) { a.settingsApps(c, p) }, 980, 720)
+	appUIDraw(ts)
+	all = append(all, ts.Texts()...)
+	all = append(all, appPillProbe(a, p).Texts()...)
+	s := &cmpRefState{apps: appsMockSource().Cards()}
+	text := "@"
+	ta := ui.NewTester(func(c *ui.Context) { a.appsAtMenuSection(c, p, s, "k", &text, func(string, int, bool) {}) }, 400, 320)
+	appUIDraw(ta)
+	all = append(all, ta.Texts()...)
+	for _, code := range []string{"needs_signin", "needs_permission", "host_offline", "not_implemented_m1"} {
+		tc := ui.NewTester(func(c *ui.Context) { a.appsStatusCard(c, p, code, "GitHub") }, 420, 200)
+		appUIDraw(tc)
+		all = append(all, tc.Texts()...)
+	}
+	for _, tx := range all {
+		if appHasForbiddenWord(tx) {
+			t.Errorf("rendered text %q has a forbidden word", tx)
+		}
+	}
 	for _, card := range appsMockSource().Cards() {
-		for _, s := range []string{card.Name, card.Subtitle, appBadgeText(card.Status), appActionLabel(card.Status)} {
+		for _, s := range []string{card.Name, card.Subtitle, appBadgeText(card.Status), appActionLabel(card.Status), appCanRead(card.ID), appAccessLine(card.ID), appConnectedOn(card.ID), appAtMenuTail(card.Status)} {
 			if appHasForbiddenWord(s) {
 				t.Errorf("card %s text %q has a forbidden word", card.ID, s)
 			}
 		}
 	}
-	for _, code := range []string{"needs_signin", "needs_permission", "host_offline"} {
-		title, body, button := appStatusCardFor(code, "Notes")
-		for _, s := range []string{title, body, button} {
-			if appHasForbiddenWord(s) {
-				t.Errorf("%s text %q has a forbidden word", code, s)
-			}
-		}
+}
+
+// TestQcCapturesBeforeFocus: the hotkey edge latches the external window
+// snapshot before Quick Chat takes the Key Window, and never latches
+// Alma itself.
+func TestQcCapturesBeforeFocus(t *testing.T) {
+	a := New()
+	calls := 0
+	old := qcCapturePeer
+	qcCapturePeer = func() *QcPeerSnapshot {
+		calls++
+		return &QcPeerSnapshot{DeviceID: "dev-1", BundleID: "com.microsoft.VSCode", PID: 4321,
+			CGWindowID: 99, WindowTitle: "main.go", FilePath: "/src/main.go",
+			SnapshotSha256: "9f2c", CapturedAt: time.Now(), AppName: "Code"}
+	}
+	defer func() { qcCapturePeer = old }()
+
+	a.qcHotkeyEdge(func() {})
+	if calls != 1 {
+		t.Fatalf("capture calls = %d, want 1", calls)
+	}
+	ord := a.appsUI().qcOrder
+	if len(ord) != 2 || ord[0] != "capture" || ord[1] != "focus" {
+		t.Fatalf("order = %v, want [capture focus]", ord)
+	}
+	snap := a.qcSnapshot()
+	if snap == nil || snap.BundleID == "" || snap.BundleID == qcAlmaBundle {
+		t.Fatalf("snapshot = %+v", snap)
+	}
+	if snap.SnapshotSha256 == "" {
+		t.Error("snapshot has no snapshotSha256")
+	}
+}
+
+// TestQcNoRecaptureOnRender: rendering Quick Chat's UI reads the latched
+// snapshot and never captures again.
+func TestQcNoRecaptureOnRender(t *testing.T) {
+	a := New()
+	calls := 0
+	old := qcCapturePeer
+	qcCapturePeer = func() *QcPeerSnapshot {
+		calls++
+		return &QcPeerSnapshot{BundleID: "com.tinyspeck.slackmacgap", AppName: "Slack", WindowTitle: "general", SnapshotSha256: "aa11", CapturedAt: time.Now()}
+	}
+	defer func() { qcCapturePeer = old }()
+	a.qcHotkeyEdge(func() {})
+
+	p := theme.Light()
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Children(func() {
+			ui.Text(c, a.qcPeerTitle())
+			a.appsPill(c, p, "k")
+			a.appsStatusCard(c, p, "host_offline", "Slack")
+		})
+	}, 420, 160)
+	for i := 0; i < 3; i++ {
+		tt.Frame()
+	}
+	if calls != 1 {
+		t.Fatalf("capture calls after 3 renders = %d, want 1", calls)
+	}
+	if got := a.qcSnapshot().SnapshotSha256; got != "aa11" {
+		t.Fatalf("snapshot changed on render: %q", got)
+	}
+	// A closed window degrades the title instead of recapturing.
+	a.appsUI().qcSnap.Closed = true
+	if got := a.qcPeerTitle(); got != "Slack · Window closed" {
+		t.Errorf("closed title = %q", got)
+	}
+	if calls != 1 {
+		t.Errorf("closed recaptured: calls %d", calls)
 	}
 }

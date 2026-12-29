@@ -100,6 +100,10 @@ type cmpRefState struct {
 	bots    []api.CmpRefCandidate
 	botsSig string
 
+	// apps is the Connected apps group listed above everything else
+	// (apps_at.go): one row per app matching the query.
+	apps []AppCard
+
 	flat    []cmpRefRow
 	groups  []cmpRefGroup
 	grouped bool
@@ -666,7 +670,8 @@ func (a *App) cmpRefKey(key string, k ui.TextKey) bool {
 	if s == nil || s.key != key || !s.want || !s.p.open {
 		return false
 	}
-	n := len(s.flat)
+	off := len(s.apps)
+	n := len(s.flat) + off
 	ctrl := k.Mods&ui.Ctrl != 0
 	switch {
 	case k.Key == ui.KeyDown || ctrl && k.Key == ui.KeyN || k.Key == ui.KeyTab && k.Mods&ui.Shift == 0:
@@ -681,7 +686,7 @@ func (a *App) cmpRefKey(key string, k ui.TextKey) bool {
 		}
 	case k.Key == ui.KeyEnter:
 		stale := s.query != s.dq || s.loading
-		if s.multi && (n == 0 || stale) {
+		if s.multi && off == 0 && (n == 0 || stale) {
 			// Never a send with the "@query" still in it: nothing matching
 			// ends the picking, and rows on their way are waited for.
 			if !stale {
@@ -699,7 +704,17 @@ func (a *App) cmpRefKey(key string, k ui.TextKey) bool {
 		if s.sel >= n {
 			s.sel = 0
 		}
-		row := s.flat[s.sel]
+		if s.sel < off {
+			// The Connected apps rows are synchronous: always fresh.
+			st, _ := k.Selection()
+			if t, at, ok := a.appsAtPick(key, s.apps[s.sel], k.Text(), st); ok {
+				k.SetText(t)
+				a.draft[key] = t
+				a.cmp.caret, a.cmp.caretKey = at, key
+			}
+			break
+		}
+		row := s.flat[s.sel-off]
 		// Stale candidates from an earlier query (debounce pending or request
 		// in flight) must never hijack Enter when typing an ordinary "@word".
 		// Synchronous kind suggestions (row.kind != nil) are always fresh.
@@ -992,12 +1007,13 @@ func (a *App) cmpRefPicker(c *ui.Context, p *theme.Palette, key string, ta ui.El
 	a.cmpRefDebounce(s)
 	a.cmpRefSearch(s, key, a.cmpRefWorkspace(key))
 	s.build()
+	s.apps = a.appsAtMenu(s)
 	a.cmpRefMarkPicked(s, key, *text)
 	opening := s.want && !s.p.pres.was
 	if !s.want && s.p.open {
 		s.favs = false
 	}
-	r := cmpRefReset{n: len(s.flat), dq: s.dq, kind: s.kind, openedOnce: true}
+	r := cmpRefReset{n: len(s.flat) + len(s.apps), dq: s.dq, kind: s.kind, openedOnce: true}
 	if opening || r != s.resetAt {
 		s.resetAt = r
 		s.sel, s.scroll = 0, false // the list opens at its top
@@ -1063,6 +1079,17 @@ func (a *App) cmpRefPicker(c *ui.Context, p *theme.Palette, key string, ta ui.El
 				list.Children(func() {
 					hov := -1
 					idx := 0
+					off := len(s.apps)
+					if h := a.appsAtMenuSection(c, p, s, key, text, set); h >= 0 {
+						hov = h
+					}
+					// The reference rows' selection slots start after the
+					// Connected apps group (off rows).
+					sel := s.sel
+					if off > 0 {
+						s.sel = sel - off
+					}
+					defer func() { s.sel = sel }()
 					if len(s.bots) > 0 {
 						cmpRefSection(c, p, i18n.T("bots.sidebar.bots", "Bots"))
 						for range s.bots {
@@ -1110,7 +1137,7 @@ func (a *App) cmpRefPicker(c *ui.Context, p *theme.Palette, key string, ta ui.El
 							}
 						}
 					}
-					if len(s.flat) == 0 {
+					if len(s.flat)+off == 0 {
 						msg := i18n.T("references.picker.empty", "No matches — try another word or a kind: prefix")
 						switch {
 						case s.loading:
@@ -1122,7 +1149,11 @@ func (a *App) cmpRefPicker(c *ui.Context, p *theme.Palette, key string, ta ui.El
 							Padding(13, 0).TextAlign(ui.Center).FillWidth()
 					}
 					if hov >= 0 && moved {
-						s.sel = hov // a pointermove only (cmpPtrGate)
+						if hov < off {
+							s.sel = hov // a pointermove only (cmpPtrGate)
+						} else {
+							s.sel = hov + off
+						}
 					}
 					s.hov = hov
 				})
