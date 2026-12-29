@@ -328,6 +328,13 @@ final class Daemon {
                 ],
             ]
 
+        case "active_context":
+            // Read-only "what is the user looking at" bridge for Alma Connected
+            // Apps (`alma app context`): AXDocument / AXSelectedTextRange /
+            // terminal buffer, no screenshot, no focus change. Contract in
+            // computer-use/ACTIVE_CONTEXT.md and ActiveContext.swift.
+            return try ActiveContext.capture(args: req.args)
+
         case "grant":
             // Fire the system AX prompt. Returns current state immediately; the
             // dialog is async so the agent should poll `permissions` after.
