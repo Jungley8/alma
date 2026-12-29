@@ -25,6 +25,7 @@ index|idx_agent_op_traces_thread|agent_op_traces|CREATE INDEX idx_agent_op_trace
 index|idx_agent_runs_mission_id|agent_runs|CREATE INDEX idx_agent_runs_mission_id ON agent_runs(mission_id)
 index|idx_agent_runs_parent_run_id|agent_runs|CREATE INDEX idx_agent_runs_parent_run_id ON agent_runs(parent_run_id)
 index|idx_agent_runs_status|agent_runs|CREATE INDEX idx_agent_runs_status ON agent_runs(status)
+index|idx_app_call_audit_app|app_call_audit|CREATE INDEX idx_app_call_audit_app ON app_call_audit(app_id, created_at)
 index|idx_aux_usage_records_date|aux_usage_records|CREATE INDEX idx_aux_usage_records_date ON aux_usage_records(date)
 index|idx_aux_usage_records_model_date|aux_usage_records|CREATE INDEX idx_aux_usage_records_model_date ON aux_usage_records(model, date)
 index|idx_aux_usage_records_provider_date|aux_usage_records|CREATE INDEX idx_aux_usage_records_provider_date ON aux_usage_records(provider_id, date)
@@ -126,6 +127,9 @@ index|sqlite_autoindex_agent_op_trace_steps_1|agent_op_trace_steps|
 index|sqlite_autoindex_agent_op_traces_1|agent_op_traces|
 index|sqlite_autoindex_agent_runs_1|agent_runs|
 index|sqlite_autoindex_agent_runs_2|agent_runs|
+index|sqlite_autoindex_app_call_audit_1|app_call_audit|
+index|sqlite_autoindex_app_connections_1|app_connections|
+index|sqlite_autoindex_app_oauth_states_1|app_oauth_states|
 index|sqlite_autoindex_app_settings_1|app_settings|
 index|sqlite_autoindex_aux_usage_records_1|aux_usage_records|
 index|sqlite_autoindex_bot_goal_tasks_1|bot_goal_tasks|
@@ -211,6 +215,9 @@ table|agent_missions|agent_missions|CREATE TABLE agent_missions ( id TEXT PRIMAR
 table|agent_op_trace_steps|agent_op_trace_steps|CREATE TABLE agent_op_trace_steps ( id TEXT PRIMARY KEY, op_id TEXT NOT NULL, message_id TEXT NOT NULL, thread_id TEXT NOT NULL, seq INTEGER NOT NULL, step_number INTEGER NOT NULL, step_type TEXT NOT NULL, raw_finish_reason TEXT, finish_reason TEXT, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, cached_input_tokens INTEGER NOT NULL DEFAULT 0, cache_write_input_tokens INTEGER NOT NULL DEFAULT 0, reasoning_tokens INTEGER NOT NULL DEFAULT 0, total_tokens INTEGER NOT NULL DEFAULT 0, tool_call_count INTEGER NOT NULL DEFAULT 0, tool_names TEXT, text_preview TEXT, warnings TEXT, provider_response_id TEXT, duration_ms INTEGER NOT NULL DEFAULT 0, metadata TEXT, created_at TEXT NOT NULL )
 table|agent_op_traces|agent_op_traces|CREATE TABLE agent_op_traces ( id TEXT PRIMARY KEY, message_id TEXT NOT NULL, thread_id TEXT NOT NULL, surface TEXT NOT NULL DEFAULT 'chat', model TEXT, provider_id TEXT, status TEXT NOT NULL DEFAULT 'running', turn_end_reason TEXT NOT NULL DEFAULT 'unrecorded', turn_end_reason_normalized TEXT, turn_end_reason_source TEXT NOT NULL DEFAULT 'pending', step_count INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, cached_input_tokens INTEGER NOT NULL DEFAULT 0, cache_write_input_tokens INTEGER NOT NULL DEFAULT 0, reasoning_tokens INTEGER NOT NULL DEFAULT 0, total_tokens INTEGER NOT NULL DEFAULT 0, context_tokens INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0, error_name TEXT, error_message TEXT, provider_response_id TEXT, metadata TEXT, started_at TEXT NOT NULL, ended_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL )
 table|agent_runs|agent_runs|CREATE TABLE agent_runs ( id TEXT PRIMARY KEY, mission_id TEXT NOT NULL REFERENCES agent_missions(id) ON DELETE CASCADE, task_id TEXT NOT NULL UNIQUE, agent_id TEXT NOT NULL, agent_name TEXT NOT NULL, parent_run_id TEXT, spawned_by_handoff_id TEXT, execution_mode TEXT NOT NULL, model TEXT, status TEXT NOT NULL DEFAULT 'queued', input_summary TEXT NOT NULL, output_summary TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL , harness_role TEXT, sprint_id TEXT, attempt_number INTEGER)
+table|app_call_audit|app_call_audit|CREATE TABLE app_call_audit ( id TEXT PRIMARY KEY, app_id TEXT NOT NULL, verb TEXT NOT NULL, risk TEXT NOT NULL, outcome TEXT NOT NULL, caller TEXT, created_at TEXT NOT NULL )
+table|app_connections|app_connections|CREATE TABLE app_connections ( app_id TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'not_connected', account TEXT, scopes TEXT, last_error TEXT, health TEXT NOT NULL DEFAULT 'ok', health_code TEXT, connected_at TEXT, updated_at TEXT NOT NULL )
+table|app_oauth_states|app_oauth_states|CREATE TABLE app_oauth_states ( state TEXT PRIMARY KEY, app_id TEXT NOT NULL, code_verifier TEXT NOT NULL, redirect_uri TEXT NOT NULL, resource TEXT, token_endpoint TEXT, created_at TEXT NOT NULL, expires_at TEXT NOT NULL )
 table|app_settings|app_settings|CREATE TABLE app_settings ( id TEXT PRIMARY KEY DEFAULT 'default', settings_data TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL )
 table|aux_usage_records|aux_usage_records|CREATE TABLE aux_usage_records ( id TEXT PRIMARY KEY, purpose TEXT NOT NULL, model TEXT, provider_id TEXT, thread_id TEXT, date TEXT NOT NULL, input_tokens INTEGER DEFAULT 0, output_tokens INTEGER DEFAULT 0, cached_input_tokens INTEGER DEFAULT 0, cache_write_input_tokens INTEGER DEFAULT 0, reasoning_tokens INTEGER DEFAULT 0, total_tokens INTEGER DEFAULT 0, timestamp TEXT NOT NULL, created_at TEXT NOT NULL )
 table|bot_goal_tasks|bot_goal_tasks|CREATE TABLE bot_goal_tasks ( id TEXT PRIMARY KEY, goal_id TEXT NOT NULL REFERENCES bot_goals(id) ON DELETE CASCADE, title TEXT NOT NULL, description TEXT NOT NULL, owner_bot_id TEXT NOT NULL, depends_on TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'todo', run_id TEXT, run_thread_id TEXT, herdr_pane_id TEXT, result_summary TEXT, artifacts TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, updated_at TEXT NOT NULL )
@@ -472,6 +479,33 @@ table_info agent_runs
   14 harness_role TEXT notnull=0 dflt=NULL pk=0
   15 sprint_id TEXT notnull=0 dflt=NULL pk=0
   16 attempt_number INTEGER notnull=0 dflt=NULL pk=0
+table_info app_call_audit
+  0 id TEXT notnull=0 dflt=NULL pk=1
+  1 app_id TEXT notnull=1 dflt=NULL pk=0
+  2 verb TEXT notnull=1 dflt=NULL pk=0
+  3 risk TEXT notnull=1 dflt=NULL pk=0
+  4 outcome TEXT notnull=1 dflt=NULL pk=0
+  5 caller TEXT notnull=0 dflt=NULL pk=0
+  6 created_at TEXT notnull=1 dflt=NULL pk=0
+table_info app_connections
+  0 app_id TEXT notnull=0 dflt=NULL pk=1
+  1 status TEXT notnull=1 dflt='not_connected' pk=0
+  2 account TEXT notnull=0 dflt=NULL pk=0
+  3 scopes TEXT notnull=0 dflt=NULL pk=0
+  4 last_error TEXT notnull=0 dflt=NULL pk=0
+  5 health TEXT notnull=1 dflt='ok' pk=0
+  6 health_code TEXT notnull=0 dflt=NULL pk=0
+  7 connected_at TEXT notnull=0 dflt=NULL pk=0
+  8 updated_at TEXT notnull=1 dflt=NULL pk=0
+table_info app_oauth_states
+  0 state TEXT notnull=0 dflt=NULL pk=1
+  1 app_id TEXT notnull=1 dflt=NULL pk=0
+  2 code_verifier TEXT notnull=1 dflt=NULL pk=0
+  3 redirect_uri TEXT notnull=1 dflt=NULL pk=0
+  4 resource TEXT notnull=0 dflt=NULL pk=0
+  5 token_endpoint TEXT notnull=0 dflt=NULL pk=0
+  6 created_at TEXT notnull=1 dflt=NULL pk=0
+  7 expires_at TEXT notnull=1 dflt=NULL pk=0
 table_info app_settings
   0 id TEXT notnull=0 dflt='default' pk=1
   1 settings_data TEXT notnull=1 dflt=NULL pk=0

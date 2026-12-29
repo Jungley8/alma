@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "demo-cloud",
+  "name": "Demo Cloud",
+  "driver": "oauth-mcp",
+  "group": "cloud",
+  "auth": { "kind": "oauth", "readScopes": ["repo.read"], "writeScopes": ["repo.write"], "pkce": "S256" },
+  "endpoint": { "kind": "remote-mcp", "url": "https://mcp.example.test/mcp" },
+  "riskMap": { "items.list": "read", "items.create": "commit", "items.draft": "draft" }
+}
