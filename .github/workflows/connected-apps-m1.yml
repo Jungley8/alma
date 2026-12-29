@@ -1,0 +1,138 @@
+# Connected Apps M1 gate + fork-only ad-hoc self-sign.
+#
+# Gates from design/connected-apps/m1-task-pack.md (G4):
+#   go build ./server-go/... ; go test ./server-go/internal/... ; contract compiles
+#   pnpm exec vitest run ; pnpm build:web ; desktop-native: go test ./...
+#
+# selfsign builds an ad-hoc signed Alma.app on the fork. It needs no repo
+# secret: almapack signs ad hoc when ALMA_MAC_SIGN_IDENTITY / CSC_NAME are
+# empty, and -skip-feed keeps it from writing an update feed. Trigger it by
+# dispatching the workflow or adding the `build-selfsign` label to a PR.
+name: Connected Apps M1
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    branches: [main]
+  push:
+    branches: [feat/connected-apps-m1]
+  workflow_dispatch:
+
+concurrency:
+  group: connected-apps-m1-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  server-go:
+    name: server-go build + tests
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server-go/go.mod
+          cache-dependency-path: server-go/go.sum
+      - name: Build
+        working-directory: server-go
+        run: go build ./...
+      - name: Vet
+        working-directory: server-go
+        run: go vet ./internal/... ./cmd/...
+      - name: Tests
+        working-directory: server-go
+        run: go test -count=1 -timeout 15m ./internal/...
+      - name: Contract suite compiles
+        working-directory: server-go
+        # The contract package is behind the `contract` build tag; TestMain
+        # exits 0 without ALMA_CT_URL, so this compiles every ct_*.go and runs
+        # nothing. The live suite runs through server-go/scripts/contract.sh.
+        run: go test -tags contract -run '^$' ./contract
+
+  web:
+    name: web build + unit tests
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop-native/go.mod
+          cache-dependency-path: desktop-native/go.sum
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Apply dependency patches
+        run: node scripts/patch-ai-clone.mjs && node scripts/fix-node-pty.mjs
+      - name: Build better-sqlite3 for Node
+        run: npm rebuild better-sqlite3
+      - name: Fetch pinned RTK vendor binaries
+        run: pnpm download-rtk
+      - name: Unit tests
+        run: pnpm exec vitest run
+      - name: Build web
+        run: pnpm build:web
+
+  desktop-native:
+    name: desktop-native tests
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop-native/go.mod
+          cache-dependency-path: desktop-native/go.sum
+      - name: Go tests
+        working-directory: desktop-native
+        run: go test -count=1 ./...
+
+  selfsign:
+    name: ad-hoc signed Alma.app
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.label.name == 'build-selfsign'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop-native/go.mod
+          cache-dependency-path: desktop-native/go.sum
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Apply dependency patches
+        run: node scripts/patch-ai-clone.mjs && node scripts/fix-node-pty.mjs
+      - name: Build better-sqlite3 for Node
+        run: npm rebuild better-sqlite3
+      - name: Package (ad-hoc signed)
+        env:
+          ALMA_MAC_SIGN_IDENTITY: ""
+          CSC_NAME: ""
+        run: cd desktop-native && bash scripts/package.sh -rebuild-server -skip-feed
+      - name: Verify signature
+        run: |
+          APP=desktop-native/build/package/app/darwin-arm64/Alma.app
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -dv "$APP" 2>&1 | head -8 || true
+          /usr/bin/codesign -d --entitlements - "$APP" 2>/dev/null | head -40 || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Alma-adhoc-${{ github.sha }}
+          path: desktop-native/build/package/app/darwin-arm64/Alma.app
+          retention-days: 7
