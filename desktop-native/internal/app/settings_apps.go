@@ -157,7 +157,7 @@ func (a *App) appsDrawer(c *ui.Context, p *theme.Palette, st *appsState, card Ap
 			panel.Children(func() {
 				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Icon(c, appIcon(card.Icon)).Size(32, 32).TextColor(p.Foreground)
-					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).AlignItems(ui.Start).Children(func() {
 						ui.Text(c, card.Name).FontSize(textSm).FontWeight(500).LineHeight(lhSm).TextColor(p.Foreground)
 						if badge := appBadgeText(card.Status); badge != "" {
 							appsBadge(c, p, card.Status)
