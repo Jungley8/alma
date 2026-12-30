@@ -90,6 +90,9 @@ jobs:
         # ct_apps_test.go runs here in go mode and skips in node mode.
         env:
           CT_TIMEOUT: 30m
+          # G1 Fail-Closed: mcpoauth/webhooks/apps require ALMA_SAFE_STORAGE_KEY
+          # to seal credentials (same 32-byte dummy test key as contract.sh).
+          ALMA_SAFE_STORAGE_KEY: Y3QtZzI0LXRlc3Qta2V5LW5vdC1hLXJlYWwtb25lISE=
         run: sh server-go/scripts/contract.sh go
 
   web:

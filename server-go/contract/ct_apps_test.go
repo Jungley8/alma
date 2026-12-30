@@ -30,7 +30,7 @@ var validDrivers = map[string]bool{
 
 func ctApps(t *testing.T, c *ctClient) []any {
 	t.Helper()
-	// route: GET /api/apps
+	// Go-only route: GET /api/apps
 	res := c.get("/api/apps").Want(200).Obj()
 	assertShape(t, "GET /api/apps", res, obj{"apps": arr{appShape}, "errors": arr{"string"}})
 	if errs, _ := res["errors"].([]any); len(errs) != 0 {
@@ -105,7 +105,7 @@ func TestCtAppsUnknownApp404(t *testing.T) {
 			t.Errorf("GET %s: %d %s", path, r.Status, r.Body)
 		}
 	}
-	// route: POST /api/apps/:id/call
+	// Go-only route: POST /api/apps/:id/call
 	if r := c.post("/api/apps/no-such-app/call", map[string]any{"verb": "x"}); r.Status != 404 {
 		t.Errorf("POST call unknown app: %d %s", r.Status, r.Body)
 	}
@@ -114,7 +114,7 @@ func TestCtAppsUnknownApp404(t *testing.T) {
 func TestCtAppsCallWriteIs403NotImplementedM1(t *testing.T) {
 	appsGo(t)
 	c := newClient(t)
-	// route: POST /api/apps/:id/call
+	// Go-only route: POST /api/apps/:id/call
 	cases := []struct {
 		app  string
 		verb string
@@ -140,7 +140,7 @@ func TestCtAppsCallWriteIs403NotImplementedM1(t *testing.T) {
 func TestCtAppsCallReadUnconnectedCloud(t *testing.T) {
 	appsGo(t)
 	c := newClient(t)
-	// route: POST /api/apps/:id/call
+	// Go-only route: POST /api/apps/:id/call
 	r := c.post("/api/apps/github/call", map[string]any{"verb": "issues.get", "input": map[string]any{}})
 	if r.Status != 401 {
 		t.Fatalf("unconnected read: %d %s", r.Status, r.Body)
@@ -153,7 +153,7 @@ func TestCtAppsCallReadUnconnectedCloud(t *testing.T) {
 func TestCtAppsDoctorAndContext(t *testing.T) {
 	appsGo(t)
 	c := newClient(t)
-	// route: GET /api/apps/:id/doctor
+	// Go-only route: GET /api/apps/:id/doctor
 	d := c.get("/api/apps/apple-notes/doctor").Want(200).Obj()
 	assertShape(t, "GET /api/apps/apple-notes/doctor", d, obj{
 		"appId": "apple-notes", "driver": "macos-cu", "ok": "bool", "code": "string",
@@ -185,7 +185,7 @@ func TestCtAppsDoctorAndContext(t *testing.T) {
 	if conn, _ := disc["connected"].(bool); conn || str(disc["status"]) != "not_connected" {
 		t.Fatalf("github disconnect: %s", disc)
 	}
-	// route: GET /api/apps/:id/context
+	// Go-only route: GET /api/apps/:id/context
 	ctx := c.get("/api/apps/apple-notes/context").Want(200).Obj()
 	assertShape(t, "GET /api/apps/apple-notes/context", ctx, obj{
 		"appId": "apple-notes", "available": "bool", "code": "string",
@@ -194,7 +194,7 @@ func TestCtAppsDoctorAndContext(t *testing.T) {
 		// A real active window must name its bundle and selection fields.
 		assertShape(t, "context payload", ctx, obj{"bundleId": "string|null", "selection": "string|null"})
 	}
-	// route: GET /api/apps/context
+	// Go-only route: GET /api/apps/context
 	any := c.get("/api/apps/context").Want(200).Obj()
 	assertShape(t, "GET /api/apps/context", any, obj{"appId": "string", "available": "bool", "code": "string"})
 }
