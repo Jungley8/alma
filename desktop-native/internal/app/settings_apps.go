@@ -71,7 +71,7 @@ func appBadgeColor(p *theme.Palette, st AppStatus) ui.Color {
 func appsBadge(c *ui.Context, p *theme.Palette, st AppStatus) ui.Element {
 	label := appBadgeText(st)
 	col := appBadgeColor(p, st)
-	return ui.Row(c).Shrink(0).Padding(1, 6).Radius(999).Background(col.Alpha(0.12)).Children(func() {
+	return ui.Row(c).Shrink(0).Padding(sgChipPadY, sgChipPadX).Radius(sgPill).Background(col.Alpha(0.12)).Children(func() {
 		ui.Text(c, label).FontSize(textXs).LineHeight(lhXs).FontWeight(500).TextColor(col)
 	})
 }
@@ -93,7 +93,7 @@ func (a *App) settingsApps(c *ui.Context, p *theme.Palette) {
 	cards := a.appsCards()
 
 	sgPage(c, func() {
-		ui.Column(c).Gap(4).Children(func() {
+		ui.Column(c).Gap(sgStep4).Children(func() {
 			sH3(c, p, T("settings.apps.title", "Connected Apps"), 0)
 			sDesc(c, p, T("settings.apps.desc", "Connect the apps you use. Alma asks before it changes anything."), 0)
 		})
@@ -107,7 +107,7 @@ func (a *App) settingsApps(c *ui.Context, p *theme.Palette) {
 		for _, g := range groups {
 			g := g
 			sgSection(c, p, g.title, func() {
-				ui.Row(c).Gap(12).Wrap().AlignItems(ui.Stretch).Children(func() {
+				ui.Row(c).Gap(sgStep12).Wrap().AlignItems(ui.Stretch).Children(func() {
 					for _, card := range cards {
 						if card.Group != g.id {
 							continue
@@ -136,14 +136,14 @@ func (a *App) appsCard(c *ui.Context, p *theme.Palette, st *appsState, card AppC
 		box.Border(sgRule, p.Primary)
 	}
 	box.Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(sgStep10).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, appIcon(card.Icon)).Size(32, 32).TextColor(p.Foreground)
 			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 				ui.Text(c, card.Name).FontSize(textSm).FontWeight(500).LineHeight(lhSm).TextColor(p.Foreground)
 				ui.Text(c, card.Subtitle).FontSize(textXs).LineHeight(lhXs).TextColor(p.MutedForeground).MaxLines(1).Ellipsis("…")
 			})
 		})
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+		ui.Row(c).Gap(sgInlineX).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 			if badge := appBadgeText(card.Status); badge != "" {
 				appsBadge(c, p, card.Status)
 			} else {
@@ -176,9 +176,9 @@ func (a *App) appsDrawer(c *ui.Context, p *theme.Palette, st *appsState, card Ap
 				st.sel = ""
 			}
 			panel := ui.Column(c.Key("apps-drawer")).Absolute().Right(0).Top(0).Bottom(0).Width(360).
-				Background(p.Card).Border(sgRule, p.Border).Padding(16, 16, 16, 16).Gap(16).Label("App details")
+				Background(p.Card).Border(sgRule, p.Border).Padding(sgDialogPad).Gap(sgDialogGap).Label("App details")
 			panel.Children(func() {
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(sgStep10).AlignItems(ui.Center).Children(func() {
 					ui.Icon(c, appIcon(card.Icon)).Size(32, 32).TextColor(p.Foreground)
 					ui.Column(c).Grow(1).MinWidth(0).AlignItems(ui.Start).Children(func() {
 						ui.Text(c, card.Name).FontSize(textSm).FontWeight(500).LineHeight(lhSm).TextColor(p.Foreground)
@@ -192,13 +192,13 @@ func (a *App) appsDrawer(c *ui.Context, p *theme.Palette, st *appsState, card Ap
 						}
 					}
 				})
-				ui.Column(c).Gap(6).Children(func() {
+				ui.Column(c).Gap(sgTitleGap).Children(func() {
 					mgLabelText(c, p, T("settings.apps.canRead", "What Alma can read")).FontSize(12).LineHeight(1.4)
 					ui.Text(c, appCanRead(card.ID)).FontSize(textSm).LineHeight(lhSm).TextColor(p.Foreground)
 				})
-				ui.Column(c).Gap(6).Children(func() {
+				ui.Column(c).Gap(sgTitleGap).Children(func() {
 					mgLabelText(c, p, T("settings.apps.events", "App events")).FontSize(12).LineHeight(1.4)
-					row := ui.Row(c.Key("apps-drawer-events")).FillWidth().Gap(8).AlignItems(ui.Center).Opacity(0.6).Children(func() {
+					row := ui.Row(c.Key("apps-drawer-events")).FillWidth().Gap(sgInlineX).AlignItems(ui.Center).Opacity(0.6).Children(func() {
 						ui.Text(c, T("settings.apps.eventsCount", "Events ({{n}})", "n", strconv.Itoa(card.TriggerCount))).
 							FontSize(textSm).LineHeight(lhSm).TextColor(p.MutedForeground).Grow(1)
 						ui.Text(c, T("settings.apps.eventsLater", "Available in a later release")).
@@ -206,7 +206,7 @@ func (a *App) appsDrawer(c *ui.Context, p *theme.Palette, st *appsState, card Ap
 					})
 					_ = row
 				})
-				ui.Column(c).Gap(6).Children(func() {
+				ui.Column(c).Gap(sgTitleGap).Children(func() {
 					mgLabelText(c, p, T("settings.apps.details", "Details")).FontSize(12).LineHeight(1.4)
 					if when := appConnectedOn(card); when != "" {
 						ui.Text(c, when).FontSize(textXs).LineHeight(lhXs).TextColor(p.MutedForeground)
