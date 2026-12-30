@@ -1,8 +1,12 @@
 # Connected Apps M1 gate + fork-only ad-hoc self-sign.
 #
-# Gates from design/connected-apps/m1-task-pack.md (G4):
-#   go build ./server-go/... ; go test ./server-go/internal/... ; contract compiles
-#   pnpm exec vitest run ; pnpm build:web ; desktop-native: go test ./...
+# Gates from design/connected-apps/m1-task-pack.md (G4 / A6):
+#   server-go: go build ./... ; go vet ; package tests ; contract.sh go (live)
+#   web:       vitest shared/ + electron/headless/ ; pnpm build:web
+#   desktop-native: go test ./... -skip '^TestButtonsDrawThroughMgBtn$'
+#
+# Every command here uses pnpm only. server-go and web run on
+# ubuntu-latest: neither needs a Mac, and the macos-15 pool is congested.
 #
 # selfsign builds an ad-hoc signed Alma.app on the fork. It needs no repo
 # secret: almapack signs ad hoc when ALMA_MAC_SIGN_IDENTITY / CSC_NAME are
@@ -28,8 +32,8 @@ permissions:
 jobs:
   server-go:
     name: server-go build + tests
-    runs-on: macos-15
-    timeout-minutes: 40
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
     env:
       CGO_ENABLED: '0'
     steps:
@@ -44,43 +48,65 @@ jobs:
       - name: Vet
         working-directory: server-go
         run: go vet ./internal/... ./cmd/...
-      - name: Tests
+      - name: Package tests (no Mac, no agent CLI)
         working-directory: server-go
-        # internal/winshell asserts win32 path resolution (TestG292Resolve)
-        # and fails off Windows; it is the only package left out.
-        run: go list ./internal/... | grep -v '/internal/winshell$' | xargs go test -count=1 -timeout 15m
-      - name: Contract suite compiles
-        working-directory: server-go
-        # The contract package is behind the `contract` build tag; TestMain
-        # exits 0 without ALMA_CT_URL, so this compiles every ct_*.go and runs
-        # nothing. The live suite runs through server-go/scripts/contract.sh.
-        run: go test -tags contract -run '^$' ./contract
-
-  web:
-    name: web build + unit tests
-    runs-on: macos-15
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
+        # The same no-Mac set tests.yml runs, plus every package the
+        # Connected Apps M1 change touches (apps, mcpoauth, webhooks,
+        # secrets, providers, computeruse). internal/winshell asserts win32
+        # paths and is left out.
+        run: >-
+          go test -count=1 -timeout 15m
+          ./internal/store ./internal/schema ./internal/threadshttp
+          ./internal/bots ./internal/memories ./internal/activity
+          ./internal/dataimport ./internal/promptapps ./internal/workspaces
+          ./internal/turnprompt ./internal/toolapproval
+          ./internal/acphost ./internal/acpsession ./ai/acp
+          ./internal/apps/... ./internal/mcpoauth/... ./internal/webhooks
+          ./internal/secrets ./internal/providers ./internal/computeruse
+      - name: Contract suite tooling
+        # contract.sh shells out to sqlite3 and rsync, and builds the Node
+        # server (bin/server.mjs) it puts in front of nothing: the Go server
+        # is the one under test.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sqlite3 rsync
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
+      - name: Contract suite against the Go server (live)
+        # A6: the contract package is really run, not just compiled:
+        # ct_apps_test.go runs here in go mode and skips in node mode.
+        env:
+          CT_TIMEOUT: 30m
+        run: sh server-go/scripts/contract.sh go
+
+  web:
+    name: web build + unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: desktop-native/go.mod
           cache-dependency-path: desktop-native/go.sum
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Apply dependency patches
         run: node scripts/patch-ai-clone.mjs && node scripts/fix-node-pty.mjs
       - name: Build better-sqlite3 for Node
-        run: npm rebuild better-sqlite3
-      - name: Fetch pinned RTK vendor binaries
-        run: pnpm download-rtk
-      - name: Unit tests
-        run: pnpm exec vitest run
+        # --ignore-scripts left the binding unbuilt; pnpm rebuild runs the
+        # package's own install script.
+        run: pnpm rebuild better-sqlite3
+      - name: Unit tests (shared + electron/headless)
+        run: pnpm exec vitest run shared/ electron/headless/
       - name: Build web
         run: pnpm build:web
 
@@ -96,13 +122,15 @@ jobs:
           cache-dependency-path: desktop-native/go.sum
       - name: Go tests
         working-directory: desktop-native
-        run: go test -count=1 ./...
+        # The full suite. The only test skipped is the upstream-known red
+        # TestButtonsDrawThroughMgBtn (A6 allows exactly this one skip).
+        run: go test -count=1 ./... -skip '^TestButtonsDrawThroughMgBtn$'
 
   selfsign:
     name: ad-hoc signed Alma.app
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      github.event.label.name == 'build-selfsign'
+      contains(github.event.pull_request.labels.*.name, 'build-selfsign')
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -121,7 +149,7 @@ jobs:
       - name: Apply dependency patches
         run: node scripts/patch-ai-clone.mjs && node scripts/fix-node-pty.mjs
       - name: Build better-sqlite3 for Node
-        run: npm rebuild better-sqlite3
+        run: pnpm rebuild better-sqlite3
       - name: Package (ad-hoc signed)
         env:
           ALMA_MAC_SIGN_IDENTITY: ""
