@@ -1,12 +1,16 @@
 # Connected Apps M1 gate + fork-only ad-hoc self-sign.
 #
 # Gates from design/connected-apps/m1-task-pack.md (G4 / A6):
-#   server-go: go build ./... ; go vet ; package tests ; contract.sh go (live)
-#   web:       vitest shared/ + electron/headless/ ; pnpm build:web
+#   server-go:    go build ./... ; go vet ; package tests (no Mac, no agent CLI)
+#   contract-go:  contract.sh go (live) -- macOS only
+#   web:          vitest shared/ + electron/headless/ ; pnpm build:web
 #   desktop-native: go test ./... -skip '^TestButtonsDrawThroughMgBtn$'
 #
 # Every command here uses pnpm only. server-go and web run on
 # ubuntu-latest: neither needs a Mac, and the macos-15 pool is congested.
+# contract-go stays on macos-15: the contract suite's goldens (FTS
+# tokenizer, skill auto-selection, route table) do not hold on Linux --
+# tried on ubuntu-latest, 118 golden tests failed and the run timed out.
 #
 # selfsign builds an ad-hoc signed Alma.app on the fork. It needs no repo
 # secret: almapack signs ad hoc when ALMA_MAC_SIGN_IDENTITY / CSC_NAME are
@@ -61,19 +65,27 @@ jobs:
           ./internal/acphost ./internal/acpsession ./ai/acp
           ./internal/apps/... ./internal/mcpoauth/... ./internal/webhooks
           ./internal/secrets ./internal/providers ./internal/computeruse
-      - name: Contract suite tooling
-        # contract.sh shells out to sqlite3 and rsync, and builds the Node
-        # server (bin/server.mjs) it puts in front of nothing: the Go server
-        # is the one under test.
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq sqlite3 rsync
+
+  contract-go:
+    name: contract suite (Go server, live)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server-go/go.mod
+          cache-dependency-path: server-go/go.sum
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
       - name: Contract suite against the Go server (live)
+        # contract.sh's own header: "Run from the repo root, on macOS". The
+        # goldens (FTS tokenizer, skill auto-selection, routes table) do not
+        # hold on Linux -- tried on ubuntu-latest: 118 golden tests failed and
+        # the run hit the 30m timeout.
         # A6: the contract package is really run, not just compiled:
         # ct_apps_test.go runs here in go mode and skips in node mode.
         env:
@@ -111,7 +123,9 @@ jobs:
   desktop-native:
     name: desktop-native tests
     runs-on: macos-15
-    timeout-minutes: 40
+    # The full suite is internal/app's 3300+ UI-harness tests, tens of
+    # minutes even on a quiet Mac: give Go and the job room to finish.
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -122,7 +136,7 @@ jobs:
         working-directory: desktop-native
         # The full suite. The only test skipped is the upstream-known red
         # TestButtonsDrawThroughMgBtn (A6 allows exactly this one skip).
-        run: go test -count=1 -timeout 35m -skip '^TestButtonsDrawThroughMgBtn$' ./...
+        run: go test -count=1 -timeout 150m -skip '^TestButtonsDrawThroughMgBtn$' ./...
 
   selfsign:
     name: ad-hoc signed Alma.app
