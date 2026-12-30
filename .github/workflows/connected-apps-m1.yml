@@ -85,6 +85,7 @@ jobs:
         # agents-b35, ...) and runs past the 30m CT_TIMEOUT.
         env:
           CT_RUN: ^TestCtApps
+          CT_VERBOSE: '1'
           CT_TIMEOUT: 15m
           # G1 Fail-Closed: mcpoauth/webhooks/apps require ALMA_SAFE_STORAGE_KEY
           # to seal credentials (same 32-byte dummy test key as contract.sh).
