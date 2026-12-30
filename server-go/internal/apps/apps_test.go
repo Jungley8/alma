@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -14,9 +15,27 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yetone/alma/server-go/internal/httpx"
 	"github.com/yetone/alma/server-go/internal/router"
 	"github.com/yetone/alma/server-go/internal/routetest"
 )
+
+func doReq(t *testing.T, reg *router.Registry, req *http.Request) *httptest.ResponseRecorder {
+	t.Helper()
+	rt := reg.Lookup(req)
+	if rt == nil {
+		t.Fatalf("no route for %s %s", req.Method, req.URL.Path)
+	}
+	b, over, err := httpx.ReadBody(req, httpx.BodyLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	if err := rt.Handler(w, req, b, over); err != nil {
+		t.Fatalf("%s %s: %v", req.Method, req.URL.Path, err)
+	}
+	return w
+}
 
 const testSchema = `
 CREATE TABLE mcp_oauth_tokens (
@@ -468,5 +487,171 @@ func TestConnectPKCEAndCallback(t *testing.T) {
 	// The state is one-time.
 	if _, code, _ := svc.completeConnect(context.Background(), app.Manifest, "the-code", st.State); code != "invalid_state" {
 		t.Fatalf("state reused: %q", code)
+	}
+}
+
+func TestOAuthCallbackGetAndDynamicRedirectURI(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/.well-known/oauth-authorization-server":
+			fmt.Fprintf(w, `{"authorization_endpoint":%q,"token_endpoint":%q}`, srv.URL+"/authorize", srv.URL+"/token")
+		case "/token":
+			fmt.Fprint(w, `{"access_token":"at-get","refresh_token":"rt-get","expires_in":3600,"token_type":"Bearer","scope":"repo.read"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	pkgDir := filepath.Join(dir, "demo-cloud")
+	if err := os.MkdirAll(pkgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := fmt.Sprintf(`{"schemaVersion":1,"id":"demo-cloud","name":"Demo Cloud","driver":"oauth-mcp","group":"cloud","auth":{"kind":"oauth","readScopes":["repo.read"],"writeScopes":[],"authorizationServer":%q,"pkce":"S256"},"endpoint":{"kind":"remote-mcp","url":"https://mcp.example.test/mcp"},"riskMap":{"items.list":"read"}}`, srv.URL)
+	if err := os.WriteFile(filepath.Join(pkgDir, "app.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	reg, svc, db, _ := setup(t)
+	svc.BundledDir = func() string { return dir }
+
+	req := httptest.NewRequest("POST", "/api/apps/demo-cloud/connect", strings.NewReader(`{}`))
+	req.Host = "127.0.0.1:34567"
+	req.Header.Set("Content-Type", "application/json")
+	rec := doReq(t, reg, req)
+	if rec.Code != 200 {
+		t.Fatalf("connect: %d %s", rec.Code, rec.Body)
+	}
+	var start map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &start); err != nil {
+		t.Fatal(err)
+	}
+	if start["redirectUri"] != "http://127.0.0.1:34567/api/apps/oauth/callback" {
+		t.Fatalf("redirectUri = %v", start["redirectUri"])
+	}
+	state, _ := start["state"].(string)
+	if state == "" {
+		t.Fatal("missing state")
+	}
+
+	cbReq := httptest.NewRequest("GET", "/api/apps/oauth/callback?code=the-code&state="+state, nil)
+	cbRec := doReq(t, reg, cbReq)
+	if cbRec.Code != 200 || !strings.Contains(cbRec.Header().Get("Content-Type"), "text/html") || !strings.Contains(cbRec.Body.String(), "Connected Demo Cloud") {
+		t.Fatalf("callback html: %d %s %s", cbRec.Code, cbRec.Header().Get("Content-Type"), cbRec.Body)
+	}
+	var stored string
+	if err := db.QueryRow(`SELECT access_token FROM mcp_oauth_tokens WHERE server_id = ?`, TokenKey("demo-cloud")).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(stored, "enc:") || strings.Contains(stored, "at-get") {
+		t.Fatalf("token not sealed: %q", stored)
+	}
+	app := findApp(t, listApps(t, reg, ""), "demo-cloud")
+	if app["connected"] != true || app["connectedAt"] == "" {
+		t.Fatalf("list after callback: %v", app)
+	}
+
+	// Replayed state is rejected.
+	replayReq := httptest.NewRequest("GET", "/api/apps/oauth/callback?code=the-code&state="+state, nil)
+	replayReq.Header.Set("Accept", "application/json")
+	replayRec := doReq(t, reg, replayReq)
+	if replayRec.Code != 400 || !strings.Contains(replayRec.Body.String(), "invalid_state") {
+		t.Fatalf("replay: %d %s", replayRec.Code, replayRec.Body)
+	}
+
+	// Error query consumes state and responds 400.
+	req2 := httptest.NewRequest("POST", "/api/apps/demo-cloud/connect", strings.NewReader(`{}`))
+	req2.Host = "127.0.0.1:34567"
+	req2.Header.Set("Content-Type", "application/json")
+	rec2 := doReq(t, reg, req2)
+	var start2 map[string]any
+	_ = json.Unmarshal(rec2.Body.Bytes(), &start2)
+	errReq := httptest.NewRequest("GET", "/api/apps/oauth/callback?error=access_denied&state="+start2["state"].(string), nil)
+	errReq.Header.Set("Accept", "application/json")
+	errRec := doReq(t, reg, errReq)
+	if errRec.Code != 400 || !strings.Contains(errRec.Body.String(), "oauth_error") {
+		t.Fatalf("oauth error: %d %s", errRec.Code, errRec.Body)
+	}
+
+	// JSON callback success path.
+	req3 := httptest.NewRequest("POST", "/api/apps/demo-cloud/connect", strings.NewReader(`{}`))
+	req3.Host = "127.0.0.1:34567"
+	req3.Header.Set("Content-Type", "application/json")
+	rec3 := doReq(t, reg, req3)
+	var start3 map[string]any
+	_ = json.Unmarshal(rec3.Body.Bytes(), &start3)
+	jsonReq := httptest.NewRequest("GET", "/api/apps/oauth/callback?code=the-code&state="+start3["state"].(string), nil)
+	jsonReq.Header.Set("Accept", "application/json")
+	jsonRec := doReq(t, reg, jsonReq)
+	if jsonRec.Code != 200 || !strings.Contains(jsonRec.Body.String(), `"connected":true`) {
+		t.Fatalf("json callback: %d %s", jsonRec.Code, jsonRec.Body)
+	}
+}
+
+func TestDisconnectClearsTokenAndConnection(t *testing.T) {
+	reg, svc, db, _ := setup(t)
+	if err := svc.saveToken("demo-cloud", &tokenRow{AccessToken: "at-1", TokenType: "Bearer"}); err != nil {
+		t.Fatal(err)
+	}
+	svc.saveConnection("demo-cloud", map[string]any{"status": "connected", "connected_at": svc.nowISO()})
+	if app := findApp(t, listApps(t, reg, ""), "demo-cloud"); app["connected"] != true {
+		t.Fatalf("expected connected before disconnect: %v", app)
+	}
+	d := decode(t, routetest.Want(t, reg, "POST", "/api/apps/demo-cloud/disconnect", `{}`, 200))
+	if d["connected"] != false || d["status"] != "not_connected" {
+		t.Fatalf("disconnect: %v", d)
+	}
+	var n int
+	db.QueryRow(`SELECT COUNT(*) FROM mcp_oauth_tokens WHERE server_id = ?`, TokenKey("demo-cloud")).Scan(&n)
+	if n != 0 {
+		t.Fatalf("token not deleted: %d rows", n)
+	}
+	if app := findApp(t, listApps(t, reg, ""), "demo-cloud"); app["connected"] != false || app["status"] != "not_connected" {
+		t.Fatalf("list after disconnect: %v", app)
+	}
+}
+
+func TestUnavailableLocalDriversAreHonest(t *testing.T) {
+	dir := t.TempDir()
+	for id, body := range map[string]string{
+		"vscode":         `{"schemaVersion":1,"id":"vscode","name":"VS Code","driver":"companion-ipc","group":"local","auth":{"kind":"local","readScopes":[],"writeScopes":[],"tcc":[]},"endpoint":{"kind":"ide-ipc","bundleId":"com.microsoft.VSCode","socketName":"alma-companion-vscode"},"riskMap":{"active_context":"read","apply_edit":"commit"}}`,
+		"apple-calendar": `{"schemaVersion":1,"id":"apple-calendar","name":"Apple Calendar","driver":"native-bridge","group":"local","auth":{"kind":"local","readScopes":[],"writeScopes":[],"tcc":["calendar"]},"endpoint":{"kind":"native-bridge","bundleId":"com.apple.iCal","bridge":"caltool"},"riskMap":{"list_calendars":"read"}}`,
+	} {
+		p := filepath.Join(dir, id)
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p, "app.json"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reg, svc, _, _ := setup(t)
+	svc.BundledDir = func() string { return dir }
+	svc.saveConnection("vscode", map[string]any{"status": "connected", "health": "ok"})
+
+	apps := listApps(t, reg, "")
+	for _, id := range []string{"vscode", "apple-calendar"} {
+		a := findApp(t, apps, id)
+		if a["connected"] != false || a["status"] != "unavailable" || a["authState"] != "unavailable" || a["health"] != "unavailable" {
+			t.Fatalf("%s list: %v", id, a)
+		}
+		d := decode(t, routetest.Want(t, reg, "GET", "/api/apps/"+id+"/doctor", "", 200))
+		if d["ok"] != false || d["code"] != "unavailable" || d["authState"] != "unavailable" || d["health"] != "unavailable" {
+			t.Fatalf("%s doctor: %v", id, d)
+		}
+		c := decode(t, routetest.Want(t, reg, "GET", "/api/apps/"+id+"/context", "", 200))
+		if c["available"] != false || c["code"] != "unavailable" {
+			t.Fatalf("%s context: %v", id, c)
+		}
+	}
+	w, err := routetest.Do(t, reg, "POST", "/api/apps/vscode/call", `{"verb":"active_context","input":{}}`)
+	if err != nil || w.Code != 501 || !strings.Contains(w.Body.String(), "unavailable") {
+		t.Fatalf("vscode read call: %d %s (%v)", w.Code, w.Body.String(), err)
+	}
+	w2, err := routetest.Do(t, reg, "POST", "/api/apps/vscode/call", `{"verb":"apply_edit","input":{}}`)
+	if err != nil || w2.Code != 403 || !strings.Contains(w2.Body.String(), "not_implemented_m1") {
+		t.Fatalf("vscode write call: %d %s (%v)", w2.Code, w2.Body.String(), err)
 	}
 }

@@ -201,6 +201,27 @@ func (s *Service) startConnect(ctx context.Context, m Manifest, redirectURI stri
 	}, nil
 }
 
+func (s *Service) redirectURIForRequest(r *http.Request) string {
+	if s.RedirectURI != "" {
+		return s.RedirectURI
+	}
+	if r != nil {
+		if host := strings.TrimSpace(r.Host); host != "" {
+			scheme := "http"
+			if r.TLS != nil {
+				scheme = "https"
+			}
+			return scheme + "://" + host + "/api/apps/oauth/callback"
+		}
+	}
+	if s.LocalURL != nil {
+		if base := strings.TrimRight(strings.TrimSpace(s.LocalURL()), "/"); base != "" {
+			return base + "/api/apps/oauth/callback"
+		}
+	}
+	return s.redirectURI()
+}
+
 func (s *Service) redirectURI() string {
 	if s.RedirectURI != "" {
 		return s.RedirectURI
@@ -222,6 +243,10 @@ type tokenResponse struct {
 // endpoint sets reauth_required and is not retried.
 func (s *Service) completeConnect(ctx context.Context, m Manifest, code, state string) (*tokenRow, string, error) {
 	st := s.takeOAuthState(state)
+	return s.completeConnectWithState(ctx, m, code, st)
+}
+
+func (s *Service) completeConnectWithState(ctx context.Context, m Manifest, code string, st *oauthState) (*tokenRow, string, error) {
 	if st == nil || st.AppID != m.ID {
 		return nil, "invalid_state", errors.New("oauth: unknown or expired state")
 	}

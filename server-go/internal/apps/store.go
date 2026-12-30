@@ -357,6 +357,12 @@ func (s *Service) deleteToken(appID string) {
 	}
 }
 
+func (s *Service) deleteOAuthStates(appID string) {
+	if db := s.db(); db != nil {
+		_, _ = db.Exec(`DELETE FROM app_oauth_states WHERE app_id = ?`, appID)
+	}
+}
+
 func nullable(s string) any {
 	if s == "" {
 		return nil

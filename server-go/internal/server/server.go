@@ -1511,7 +1511,11 @@ func New(cfg Config) *Server {
 	(&computeruse.Service{DB: s.DB, Settings: s.Settings.Stored}).Register(r)
 	s.cuDriver = &computeruse.Driver{Daemon: s.computerUseDaemon, Shutdown: s.computerUseShutdown, Activity: s.cuActivity} // G227: idle, the daemon is Go's
 	s.cuDriver.Register(r)
-	(&apps.Service{DB: s.DB, Companion: s.cuDriver}).Register(r) // Connected Apps registry + read-only gateway
+	(&apps.Service{
+		DB:        s.DB,
+		Companion: s.cuDriver,
+		LocalURL:  func() string { return "http://127.0.0.1:" + strconv.Itoa(cfg.PublicPort) },
+	}).Register(r) // Connected Apps registry + read-only gateway
 	remotehosts.Register(r, &remotehosts.Service{Daemons: s.remoteFS, DB: s.DB, Status: s.remoteHostStatuses, Dispose: s.remoteHostDispose, ThreadSync: s.Bridge.ThreadSync, Report: s.remoteHostReport})
 	hooks.Register(r, &hooks.Service{Bridge: s.Bridge.Hooks}) // B33: GET/PUT/reload through hooksManager
 	groups.Register(r, func(ctx context.Context, route string, chatID float64, body *jsonx.Object) (int, *jsonx.Object, bool) {

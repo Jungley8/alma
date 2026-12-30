@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"html"
 	"io"
 	"net/http"
 	"strings"
@@ -74,6 +75,9 @@ func (s *Service) connect(w http.ResponseWriter, r *http.Request, body []byte, o
 		return nil
 	}
 	redirect := strings.TrimSpace(jsStringFromAny(in.Val("redirectUri")))
+	if redirect == "" {
+		redirect = s.redirectURIForRequest(r)
+	}
 	st, err := s.startConnect(r.Context(), app.Manifest, redirect)
 	if err != nil {
 		writeErr(w, r, 502, "oauth_discovery_failed", err.Error())
@@ -97,6 +101,135 @@ func jsStringFromAny(v any) string {
 		return s
 	}
 	return ""
+}
+
+// ---- POST /api/apps/:id/disconnect ----
+
+func (s *Service) disconnect(w http.ResponseWriter, r *http.Request, _ []byte, _ bool) error {
+	app, ok := s.find(w, r)
+	if !ok {
+		return nil
+	}
+	s.deleteToken(app.ID)
+	s.deleteOAuthStates(app.ID)
+	s.saveConnection(app.ID, map[string]any{
+		"status":       "not_connected",
+		"account":      nil,
+		"scopes":       nil,
+		"last_error":   nil,
+		"health":       "ok",
+		"health_code":  nil,
+		"connected_at": nil,
+	})
+	v := s.describe(app)
+	o := jsonx.NewObject()
+	o.Set("appId", app.ID)
+	o.Set("connected", v.Connected)
+	o.Set("authState", v.AuthState)
+	o.Set("status", v.Status)
+	o.Set("health", v.Health)
+	httpx.JSON(w, r, 200, o)
+	return nil
+}
+
+// ---- GET /api/apps/oauth/callback ----
+
+func wantsJSON(r *http.Request) bool {
+	accept := strings.ToLower(r.Header.Get("Accept"))
+	return strings.Contains(accept, "application/json") && !strings.Contains(accept, "text/html")
+}
+
+func sendOAuthPage(w http.ResponseWriter, r *http.Request, status int, ok bool, title, msg string) {
+	accent := "#dc6b6b"
+	if ok {
+		accent = "#5ba692"
+	}
+	closeScript := ""
+	if ok {
+		closeScript = `<script>setTimeout(() => window.close(), 2500);</script>`
+	}
+	page := `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Alma - ` +
+		html.EscapeString(title) +
+		`</title><style>:root{--bg:#fff;--fg:#1a1a1a;--card:#fff;--bd:#e2e8f0;--muted:#64748b}@media(prefers-color-scheme:dark){:root{--bg:#282c34;--fg:#dcdfe4;--card:#21252b;--bd:#3e4451;--muted:#8b92a4}}*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;display:flex;justify-content:center;align-items:center;min-height:100vh;background:var(--bg);color:var(--fg)}.card{text-align:center;padding:44px 48px;background:var(--card);border:1px solid var(--bd);border-radius:16px;max-width:420px;box-shadow:0 4px 24px rgba(0,0,0,.06)}h1{font-size:20px;font-weight:600;margin-bottom:8px;color:` +
+		accent +
+		`}p{font-size:14px;color:var(--muted);line-height:1.5}</style></head><body><div class="card"><h1>` +
+		html.EscapeString(title) + `</h1><p>` + html.EscapeString(msg) + `</p></div>` + closeScript + `</body></html>`
+	httpx.Send(w, r, status, "text/html; charset=utf-8", []byte(page))
+}
+
+func (s *Service) oauthCallbackGet(w http.ResponseWriter, r *http.Request, _ []byte, _ bool) error {
+	q := r.URL.Query()
+	state := strings.TrimSpace(q.Get("state"))
+	code := strings.TrimSpace(q.Get("code"))
+	oauthErr := strings.TrimSpace(q.Get("error"))
+	oauthErrDesc := strings.TrimSpace(q.Get("error_description"))
+	jsonReply := wantsJSON(r)
+	failCB := func(status int, errCode, msg string) {
+		if jsonReply {
+			writeErr(w, r, status, errCode, msg)
+			return
+		}
+		sendOAuthPage(w, r, status, false, "Sign-in failed", msg)
+	}
+	if state == "" {
+		failCB(400, "invalid_state", "Missing state parameter.")
+		return nil
+	}
+	if oauthErr != "" {
+		if st := s.takeOAuthState(state); st != nil {
+			s.saveConnection(st.AppID, map[string]any{"last_error": "oauth_error"})
+		}
+		msg := "Authorization was not completed. Return to Alma and try again."
+		if oauthErrDesc != "" && len(oauthErrDesc) <= 160 && !strings.ContainsAny(oauthErrDesc, "\r\n<>") {
+			msg = oauthErrDesc
+		}
+		failCB(400, "oauth_error", msg)
+		return nil
+	}
+	if code == "" {
+		failCB(400, "invalid_argument", "Missing authorization code.")
+		return nil
+	}
+	st := s.takeOAuthState(state)
+	if st == nil {
+		failCB(400, "invalid_state", "This sign-in link has expired or was already used. Return to Alma and try again.")
+		return nil
+	}
+	app, ok := s.LoadRegistry().Find(st.AppID)
+	if !ok {
+		failCB(404, "app_not_found", "This app is no longer available.")
+		return nil
+	}
+	if app.Driver != "oauth-mcp" {
+		failCB(400, "not_oauth", "This app does not support browser sign-in.")
+		return nil
+	}
+	tok, errCode, err := s.completeConnectWithState(r.Context(), app.Manifest, code, st)
+	if err != nil {
+		switch errCode {
+		case "reauth_required":
+			failCB(403, "reauth_required", "Sign-in was refused. Return to Alma and try again.")
+		case "no_secret_store":
+			failCB(500, "no_secret_store", ErrNoStorageKey.Error())
+		case "invalid_state":
+			failCB(400, "invalid_state", "This sign-in link has expired or was already used. Return to Alma and try again.")
+		default:
+			failCB(502, errCode, "Could not finish signing in. Return to Alma and try again.")
+		}
+		return nil
+	}
+	if jsonReply {
+		o := jsonx.NewObject()
+		o.Set("appId", app.ID)
+		o.Set("connected", true)
+		o.Set("authState", "connected")
+		o.Set("status", "connected")
+		o.Set("scopes", strings.Fields(tok.Scope))
+		httpx.JSON(w, r, 200, o)
+		return nil
+	}
+	sendOAuthPage(w, r, 200, true, "Connected", "Connected "+app.Name+". You can close this window and return to Alma.")
+	return nil
 }
 
 // ---- POST /api/apps/:id/oauth/callback ----
@@ -198,6 +331,11 @@ func (s *Service) runDoctor(ctx context.Context, app App, deviceID string) Docto
 	}
 	if s.deviceOffline(deviceID) {
 		res.Code, res.AuthState, res.Health = "host_offline", "unavailable", "host_offline"
+		return res
+	}
+	if !m1DriverAvailable(app) {
+		res.OK, res.Code, res.AuthState, res.Health = false, "unavailable", "unavailable", "unavailable"
+		s.saveConnection(app.ID, map[string]any{"status": "unavailable", "health": "unavailable", "health_code": "unavailable"})
 		return res
 	}
 	if app.IsCloud() {
@@ -394,8 +532,8 @@ func (s *Service) contextFor(ctx context.Context, app App, deviceID string) *jso
 		o.Set("code", "unsupported_driver")
 		return o
 	}
-	if app.Driver != "macos-cu" && app.Driver != "native-bridge" && app.Driver != "companion-ipc" {
-		o.Set("code", "unsupported_driver")
+	if app.Driver != "macos-cu" {
+		o.Set("code", "unavailable")
 		return o
 	}
 	if s.Companion == nil {
@@ -459,6 +597,11 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request, body []byte, over
 	}
 	if app.IsCloud() {
 		s.callCloud(w, r, app, verb, in, caller)
+		return nil
+	}
+	if !m1DriverAvailable(app) {
+		s.audit(app.ID, verb, risk, "unavailable", caller)
+		writeErr(w, r, 501, "unavailable", MsgNotImplemented)
 		return nil
 	}
 	// Local companion read: the same active-window context bridge.

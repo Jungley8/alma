@@ -54,6 +54,8 @@ type Service struct {
 	Getenv func(string) string
 	// RedirectURI is the OAuth redirect (default the local server route).
 	RedirectURI string
+	// LocalURL returns the server's base URL when a request has no Host.
+	LocalURL func() string
 	// LocalDeviceID is this host's device id: a doctor/context request
 	// naming another device gets host_offline (M1 has no remote host for
 	// apps).
@@ -103,11 +105,23 @@ func newID() string {
 	return "appc_" + hex.EncodeToString(b)
 }
 
+// m1DriverAvailable reports whether a driver has a live bridge in M1.
+// companion-ipc (VS Code) and native-bridge (caltool) are deferred to M1.5/M2.
+func m1DriverAvailable(a App) bool {
+	switch a.Driver {
+	case "oauth-mcp", "macos-cu":
+		return true
+	}
+	return false
+}
+
 // Register adds the group's routes.
 func (s *Service) Register(r *router.Registry) {
 	r.Handle(http.MethodGet, "/api/apps", Group, false, s.list)
 	r.Handle(http.MethodGet, "/api/apps/context", Group, false, s.contextAny)
+	r.Handle(http.MethodGet, "/api/apps/oauth/callback", Group, false, s.oauthCallbackGet)
 	r.Handle(http.MethodPost, "/api/apps/:id/connect", Group, true, s.connect)
+	r.Handle(http.MethodPost, "/api/apps/:id/disconnect", Group, true, s.disconnect)
 	r.Handle(http.MethodPost, "/api/apps/:id/oauth/callback", Group, true, s.oauthCallback)
 	r.Handle(http.MethodGet, "/api/apps/:id/doctor", Group, false, s.doctor)
 	r.Handle(http.MethodGet, "/api/apps/:id/context", Group, false, s.context)
@@ -116,21 +130,26 @@ func (s *Service) Register(r *router.Registry) {
 
 // appView is one app in GET /api/apps.
 type appView struct {
-	App       App
-	Connected bool
-	AuthState string // not_connected | connected | reauth_required | needs_permission | unavailable
-	Health    string // ok | needs_permission | host_offline | unavailable
-	Status    string // connected | not_connected | needs_reauth | needs_permission | unavailable
-	Account   string
+	App         App
+	Connected   bool
+	AuthState   string // not_connected | connected | reauth_required | needs_permission | unavailable
+	Health      string // ok | needs_permission | host_offline | unavailable
+	Status      string // connected | not_connected | needs_reauth | needs_permission | unavailable
+	Account     string
+	ConnectedAt string
 }
 
 // describe computes an app's connection state from the manifest and the
 // stored connection/token (never a network call: GET /api/apps is fast).
 func (s *Service) describe(a App) appView {
+	if !m1DriverAvailable(a) {
+		return appView{App: a, Connected: false, AuthState: "unavailable", Health: "unavailable", Status: "unavailable"}
+	}
 	v := appView{App: a, AuthState: "not_connected", Health: "ok", Status: "not_connected"}
 	conn := s.getConnection(a.ID)
 	if conn != nil {
 		v.Account = conn.Account
+		v.ConnectedAt = conn.ConnectedAt
 		switch conn.Health {
 		case "needs_permission", "host_offline", "unavailable":
 			v.Health = conn.Health
@@ -184,6 +203,9 @@ func (v appView) object() *jsonx.Object {
 	o.Set("status", v.Status)
 	if v.Account != "" {
 		o.Set("account", v.Account)
+	}
+	if v.Connected && v.ConnectedAt != "" {
+		o.Set("connectedAt", v.ConnectedAt)
 	}
 	actions := v.App.Verbs()
 	if actions == nil {

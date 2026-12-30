@@ -173,6 +173,18 @@ func TestCtAppsDoctorAndContext(t *testing.T) {
 	if str(dc["code"]) != "needs_signin" {
 		t.Fatalf("cloud doctor: %s", dc)
 	}
+	// Deferred M1 local bridges report unavailable instead of fake green.
+	for _, id := range []string{"vscode", "apple-calendar"} {
+		du := c.get("/api/apps/" + id + "/doctor").Want(200).Obj()
+		if ok, _ := du["ok"].(bool); ok || str(du["code"]) != "unavailable" {
+			t.Fatalf("%s doctor: %s", id, du)
+		}
+	}
+	// Disconnect is idempotent and answers not_connected.
+	disc := c.post("/api/apps/github/disconnect", map[string]any{}).Want(200).Obj()
+	if conn, _ := disc["connected"].(bool); conn || str(disc["status"]) != "not_connected" {
+		t.Fatalf("github disconnect: %s", disc)
+	}
 	// route: GET /api/apps/:id/context
 	ctx := c.get("/api/apps/apple-notes/context").Want(200).Obj()
 	assertShape(t, "GET /api/apps/apple-notes/context", ctx, obj{
