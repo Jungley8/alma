@@ -1,6 +1,7 @@
 package mcpoauth
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"log"
@@ -58,14 +59,7 @@ func encrypt(s string) (string, error) {
 // a legacy row's base64 (Buffer.from(s, 'base64').toString('utf8'): both
 // alphabets, other characters skipped, stopping at padding). "" when the
 // value cannot be opened (no key, or a row another key sealed).
-func decrypt(s string) string {
-	if strings.HasPrefix(s, "enc:") {
-		v, err := secrets.OpenKey(storageKey(), s)
-		if err != nil || v == "" {
-			log.Printf("[MCP OAuth] a stored token cannot be opened (is ALMA_SAFE_STORAGE_KEY set?): %v", err)
-		}
-		return v
-	}
+func decodeBase64(s string) []byte {
 	var bits, n uint
 	out := make([]byte, 0, len(s)*3/4)
 	for i := 0; i < len(s); i++ {
@@ -96,6 +90,18 @@ func decrypt(s string) string {
 			bits &= 1<<n - 1
 		}
 	}
+	return out
+}
+
+func decrypt(s string) string {
+	if strings.HasPrefix(s, "enc:") {
+		v, err := secrets.OpenKey(storageKey(), s)
+		if err != nil || v == "" {
+			log.Printf("[MCP OAuth] a stored token cannot be opened (is ALMA_SAFE_STORAGE_KEY set?): %v", err)
+		}
+		return v
+	}
+	out := decodeBase64(s)
 	if secrets.Sealed(out) {
 		v, err := secrets.OpenSealed(storageKey(), out)
 		if err != nil {
@@ -104,6 +110,90 @@ func decrypt(s string) string {
 		return v
 	}
 	return jsonx.DecodeUTF8(out)
+}
+
+// SealLegacy seals any legacy base64-encoded plaintext rows in
+// mcp_oauth_tokens (client_secret, access_token, refresh_token) using key
+// ("enc:" AES-256-GCM). Rows already sealed ("enc:" or Node safeStorage
+// "\x00an1" blobs) are left untouched. Returns the number of rows updated.
+func SealLegacy(ctx context.Context, db *sql.DB, key []byte) (int, error) {
+	if db == nil || len(key) == 0 {
+		return 0, nil
+	}
+	rows, err := db.QueryContext(ctx, `SELECT id, client_secret, access_token, refresh_token FROM mcp_oauth_tokens`)
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table") {
+			return 0, nil
+		}
+		return 0, err
+	}
+	type legacyRow struct {
+		id, clientSecret, accessToken, refreshToken string
+	}
+	var todo []legacyRow
+	for rows.Next() {
+		var id, cs, at, rt any
+		if err := rows.Scan(&id, &cs, &at, &rt); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		todo = append(todo, legacyRow{
+			id:           text(id),
+			clientSecret: text(cs),
+			accessToken:  text(at),
+			refreshToken: text(rt),
+		})
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	sealIfLegacy := func(v string) (string, bool, error) {
+		if v == "" || strings.HasPrefix(v, "enc:") {
+			return "", false, nil
+		}
+		raw := decodeBase64(v)
+		if secrets.Sealed(raw) {
+			return "", false, nil
+		}
+		plain := jsonx.DecodeUTF8(raw)
+		if plain == "" {
+			return "", false, nil
+		}
+		sealed, err := secrets.SealKey(key, plain)
+		if err != nil {
+			return "", false, err
+		}
+		return sealed, true, nil
+	}
+	sealedRows := 0
+	for _, r := range todo {
+		var cols []col
+		for _, field := range []struct {
+			name, val string
+		}{
+			{"client_secret", r.clientSecret},
+			{"access_token", r.accessToken},
+			{"refresh_token", r.refreshToken},
+		} {
+			sealed, changed, err := sealIfLegacy(field.val)
+			if err != nil {
+				return sealedRows, err
+			}
+			if changed {
+				cols = append(cols, col{field.name, sealed})
+			}
+		}
+		if len(cols) == 0 {
+			continue
+		}
+		set, args := setClause(cols)
+		if _, err := db.ExecContext(ctx, `UPDATE mcp_oauth_tokens SET `+set+` WHERE id = ?`, append(args, r.id)...); err != nil {
+			return sealedRows, err
+		}
+		sealedRows++
+	}
+	return sealedRows, nil
 }
 
 // row is the part of a token row the flow reads.

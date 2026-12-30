@@ -164,17 +164,28 @@ func (s *Service) loadLocked() *state {
 	if s.st.Seen == nil {
 		s.st.Seen = map[string]int64{}
 	}
-	s.openSecretsLocked()
+	if s.openSecretsLocked() && s.Path != "" && s.key() != nil {
+		if err := s.saveLocked(); err != nil {
+			log.Printf("[Webhooks] %s: failed to seal legacy plaintext secrets: %v", s.Path, err)
+		} else {
+			log.Printf("[Webhooks] sealed legacy plaintext secrets in %s", s.Path)
+		}
+	}
 	return s.st
 }
 
 // openSecretsLocked turns a trigger's sealed secret ("enc:") back into the
 // plaintext the verifiers sign with. One that cannot be opened (no
 // ALMA_SAFE_STORAGE_KEY, or sealed with another key) is left as it is, so a
-// delivery signed with it fails verification instead of passing.
-func (s *Service) openSecretsLocked() {
+// delivery signed with it fails verification instead of passing. It reports
+// whether any trigger still held a legacy plaintext secret on disk.
+func (s *Service) openSecretsLocked() (hasPlain bool) {
 	for _, t := range s.st.Triggers {
+		if t.Secret == "" {
+			continue
+		}
 		if !strings.HasPrefix(t.Secret, "enc:") {
+			hasPlain = true
 			continue // a webhooks.json written before secrets were sealed
 		}
 		key := s.key()
@@ -189,6 +200,7 @@ func (s *Service) openSecretsLocked() {
 		}
 		t.Secret = v
 	}
+	return hasPlain
 }
 
 func (s *Service) key() []byte {

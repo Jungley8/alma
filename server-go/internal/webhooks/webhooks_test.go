@@ -383,3 +383,62 @@ func TestSecretsFailClosedWithoutKey(t *testing.T) {
 		t.Fatalf("delivery without the key: %d %s", w.Code, w.Body)
 	}
 }
+
+func TestStartupSealsLegacyPlaintextSecrets(t *testing.T) {
+	path := t.TempDir() + "/webhooks.json"
+	const plain = "legacy-plain-secret"
+	legacy := `{"triggers":[{"name":"gh","enabled":true,"verify":"github","secret":"` + plain + `","target":"run","createdAt":1,"updatedAt":1,"delivered":0,"rejected":0}]}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deliver := func(context.Context, Work) (string, error) { return "thread-1", nil }
+
+	noKeyBoot := &Service{Path: path, Now: func() time.Time { return now0 }, Deliver: deliver}
+	noKeyBoot.Start()
+	noKeyBoot.Close()
+	if b, err := os.ReadFile(path); err != nil || !strings.Contains(string(b), plain) {
+		t.Fatalf("file corrupted without key (%v): %s", err, b)
+	}
+
+	withKey := &Service{Path: path, Now: func() time.Time { return now0 },
+		Key: func() []byte { return testWebhookKey }, Deliver: deliver}
+	withKey.Start()
+	defer withKey.Close()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"enc:`) || strings.Contains(string(b), plain) {
+		t.Fatalf("legacy secret not sealed at startup: %s", b)
+	}
+
+	postSigned := func(s *Service, delivery string) int {
+		body := `{"ref":"refs/heads/main"}`
+		r := httptest.NewRequest("POST", "/hooks/gh", strings.NewReader(body))
+		r.Header.Set("X-GitHub-Event", "push")
+		r.Header.Set("X-GitHub-Delivery", delivery)
+		r.Header.Set("X-Hub-Signature-256", Sign(plain, []byte(body)))
+		w := httptest.NewRecorder()
+		s.hookHandler().ServeHTTP(w, r)
+		s.Wait()
+		return w.Code
+	}
+	if code := postSigned(withKey, "d-1"); code != 202 {
+		t.Fatalf("delivery after startup seal: got %d, want 202", code)
+	}
+
+	reloaded := &Service{Path: path, Now: func() time.Time { return now0 },
+		Key: func() []byte { return testWebhookKey }, Deliver: deliver}
+	reloaded.Start()
+	defer reloaded.Close()
+	if code := postSigned(reloaded, "d-2"); code != 202 {
+		t.Fatalf("delivery after reload with key: got %d, want 202", code)
+	}
+
+	noKeyAfter := &Service{Path: path, Now: func() time.Time { return now0 }, Deliver: deliver}
+	noKeyAfter.Start()
+	defer noKeyAfter.Close()
+	if code := postSigned(noKeyAfter, "d-3"); code != 401 {
+		t.Fatalf("delivery after reload without key: got %d, want 401", code)
+	}
+}

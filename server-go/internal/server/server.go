@@ -2751,6 +2751,13 @@ func (s *Server) openDB() {
 	if err := s.sideChats.LoadFrom(context.Background(), db, sidechat.IDs); err != nil {
 		log.Printf("[threads] read the side chats: %v", err)
 	}
+	if key := secrets.Key(s.nodeGetenvOS()("ALMA_SAFE_STORAGE_KEY")); len(key) > 0 {
+		if n, err := mcpoauth.SealLegacy(context.Background(), db, key); err != nil {
+			log.Printf("[MCP OAuth] seal legacy tokens: %v", err)
+		} else if n > 0 {
+			log.Printf("[MCP OAuth] sealed %d legacy OAuth token row(s) at startup", n)
+		}
+	}
 	s.db = db
 	go s.backfillLeadParentIds(context.Background(), db)
 }
