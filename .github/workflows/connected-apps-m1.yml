@@ -68,10 +68,7 @@ jobs:
 
   contract-go:
     name: contract suite (Go server, live)
-    # macos-14 (arm64) rather than macos-15: the macos-15 pool cancelled
-    # every queued job at ~12 minutes twice today (08:08:37Z, all 5 jobs of
-    # both workflows).
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -128,7 +125,7 @@ jobs:
 
   desktop-native:
     name: desktop-native tests
-    runs-on: macos-14
+    runs-on: macos-15
     # The full suite is internal/app's 3300+ UI-harness tests, tens of
     # minutes even on a quiet Mac: give Go and the job room to finish.
     timeout-minutes: 180
