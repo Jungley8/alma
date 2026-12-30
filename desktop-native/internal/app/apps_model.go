@@ -1,5 +1,7 @@
 package app
 
+import "github.com/yetone/alma/desktop-native/internal/api"
+
 type AppStatus string
 
 type AppGroup string
@@ -9,6 +11,7 @@ const (
 	appConnected       AppStatus = "connected"
 	appNeedsSignin     AppStatus = "needs_signin"
 	appNeedsPermission AppStatus = "needs_permission"
+	appUnavailable     AppStatus = "unavailable"
 
 	appGroupLocal AppGroup = "local"
 	appGroupCloud AppGroup = "cloud"
@@ -22,25 +25,62 @@ type AppCard struct {
 	Group        AppGroup
 	Status       AppStatus
 	TriggerCount int
+	ConnectedAt  string
+	BundleID     string
 }
 
-type appsSource interface {
-	Cards() []AppCard
+func appStatusFromAPI(status, authState string) AppStatus {
+	for _, raw := range []string{status, authState} {
+		switch raw {
+		case "connected":
+			return appConnected
+		case "needs_reauth", "reauth_required", "needs_signin":
+			return appNeedsSignin
+		case "needs_permission":
+			return appNeedsPermission
+		case "unavailable":
+			return appUnavailable
+		}
+	}
+	return appNotConnected
 }
 
-type appsMock struct{}
-
-func appsMockSource() appsSource {
-	return appsMock{}
-}
-
-func (appsMock) Cards() []AppCard {
-	return []AppCard{
-		{ID: "editor", Name: "Editor", Icon: "editor", Subtitle: "No window paired", Group: appGroupLocal, Status: appConnected, TriggerCount: 0},
-		{ID: "terminal", Name: "Terminal", Icon: "terminal", Subtitle: "Allow access to read the window", Group: appGroupLocal, Status: appNeedsPermission, TriggerCount: 1},
-		{ID: "notes", Name: "Notes", Icon: "notes", Subtitle: "Not connected", Group: appGroupLocal, Status: appNotConnected, TriggerCount: 0},
-		{ID: "github", Name: "GitHub", Icon: "github", Subtitle: "octarq", Group: appGroupCloud, Status: appConnected, TriggerCount: 3},
-		{ID: "linear", Name: "Linear", Icon: "linear", Subtitle: "Sign in to read your issues", Group: appGroupCloud, Status: appNeedsSignin, TriggerCount: 2},
-		{ID: "slack", Name: "Slack", Icon: "slack", Subtitle: "Not connected", Group: appGroupCloud, Status: appNotConnected, TriggerCount: 0},
+func appCardFromAPI(x api.ConnectedApp) AppCard {
+	grp := appGroupLocal
+	if x.Group == "cloud" {
+		grp = appGroupCloud
+	}
+	st := appStatusFromAPI(x.Status, x.AuthState)
+	sub := "Not connected"
+	switch st {
+	case appConnected:
+		if x.Account != "" {
+			sub = x.Account
+		} else if grp == appGroupLocal {
+			sub = "Ready on this Mac"
+		} else {
+			sub = "Connected"
+		}
+	case appNeedsSignin:
+		sub = "Sign in again"
+	case appNeedsPermission:
+		sub = "Allow access to read the window"
+	case appUnavailable:
+		sub = "Available in a later release"
+	}
+	icon := x.Icon
+	if icon == "" {
+		icon = x.ID
+	}
+	return AppCard{
+		ID:           x.ID,
+		Name:         x.Name,
+		Icon:         icon,
+		Subtitle:     sub,
+		Group:        grp,
+		Status:       st,
+		TriggerCount: x.Triggers,
+		ConnectedAt:  x.ConnectedAt,
+		BundleID:     x.BundleID,
 	}
 }

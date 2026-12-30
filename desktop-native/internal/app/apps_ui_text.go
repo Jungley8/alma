@@ -3,19 +3,21 @@ package app
 import (
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Text for the Connected Apps screens (design/connected-apps/g0-ui-spec.md).
 // Kept free of ui so the wording can be asserted without a window.
 
 const (
-	appTextConnected    = "Connected"
-	appTextSignInAgain  = "Sign in again"
-	appTextPermNeeded   = "Permission needed"
-	appTextConnect      = "Connect"
-	appTextDisconnect   = "Disconnect"
-	appTextSignIn       = "Sign in"
-	appTextOpenSettings = "Open Settings"
+	appTextConnected       = "Connected"
+	appTextSignInAgain     = "Sign in again"
+	appTextPermNeeded      = "Permission needed"
+	appTextNotAvailableYet = "Not available yet"
+	appTextConnect         = "Connect"
+	appTextDisconnect      = "Disconnect"
+	appTextSignIn          = "Sign in"
+	appTextOpenSettings    = "Open Settings"
 	// The conversation card names the system pane it opens (spec §4).
 	appTextOpenSystemSettings = "Open System Settings"
 	appTextOK                 = "OK"
@@ -29,6 +31,8 @@ func appBadgeText(st AppStatus) string {
 		return appTextSignInAgain
 	case appNeedsPermission:
 		return appTextPermNeeded
+	case appUnavailable:
+		return appTextNotAvailableYet
 	}
 	return ""
 }
@@ -41,6 +45,8 @@ func appActionLabel(st AppStatus) string {
 		return appTextSignIn
 	case appNeedsPermission:
 		return appTextOpenSettings
+	case appUnavailable:
+		return ""
 	}
 	return appTextConnect
 }
@@ -70,8 +76,9 @@ func appPillText(fileName string, lines int) string {
 var appAtMenuGroups = []string{"Connected apps", "References"}
 
 // appStatusCardFor picks one of the three M1 status cards, or the
-// "not available yet" card that stands in for a refused write. It never
-// returns text with a status code or a stack trace in it.
+// "not available yet" card that stands in for a refused write or an
+// unavailable app. It never returns text with a status code or a stack
+// trace in it.
 func appStatusCardFor(code, appName string) (title, body, button string) {
 	if appName == "" {
 		appName = "this app"
@@ -105,12 +112,14 @@ func appHasForbiddenWord(s string) bool {
 // one short sentence.
 func appCanRead(id string) string {
 	switch id {
-	case "editor":
+	case "vscode", "editor":
 		return "Alma reads the file you are working on."
+	case "apple-notes", "notes":
+		return "Alma reads the note you have open."
+	case "apple-calendar":
+		return "Alma reads your calendars and upcoming events."
 	case "terminal":
 		return "Alma reads the text you select in the terminal."
-	case "notes":
-		return "Alma reads the note you have open."
 	case "github":
 		return "Alma reads issues and pull requests you can see."
 	case "linear":
@@ -125,7 +134,13 @@ func appCanRead(id string) string {
 // never a raw scope string.
 func appAccessLine(id string) string {
 	switch id {
-	case "editor", "terminal", "notes":
+	case "vscode", "editor":
+		return "Read the active editor window"
+	case "apple-notes", "notes":
+		return "Read the open note"
+	case "apple-calendar":
+		return "Read calendars and events"
+	case "terminal":
 		return "Read the window you pick"
 	case "github":
 		return "Read issues and pull requests"
@@ -137,23 +152,22 @@ func appAccessLine(id string) string {
 	return "Read only"
 }
 
-// appConnectedOn is the drawer's Details connection time line.
-func appConnectedOn(id string) string {
-	switch id {
-	case "editor":
-		return "Today at 9:12"
-	case "github":
-		return "Yesterday at 16:40"
-	case "terminal":
-		return "Not connected yet"
-	case "linear":
-		return "Sign in to reconnect"
+// appConnectedOn formats the real connection timestamp when present.
+// When there is no timestamp it returns empty so the drawer omits the row.
+func appConnectedOn(card AppCard) string {
+	if card.Status != appConnected || card.ConnectedAt == "" {
+		return ""
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if t, err := time.Parse(layout, card.ConnectedAt); err == nil {
+			return "Connected " + t.Local().Format("Jan 2, 15:04")
+		}
 	}
 	return ""
 }
 
 // appAtMenuTail is the @ menu row's trailing hint: Connect… for an app
-// that is not connected yet, empty for one that is.
+// that is not connected yet, empty for connected or disabled rows.
 func appAtMenuTail(st AppStatus) string {
 	if st == appNotConnected || st == appNeedsSignin {
 		return "Connect…"
@@ -161,8 +175,8 @@ func appAtMenuTail(st AppStatus) string {
 	return ""
 }
 
-// appAtMenuDisabled marks the rows the @ menu greys out: an app that
-// needs a system permission cannot be picked until it is granted.
+// appAtMenuDisabled marks the rows the @ menu greys out: permission-gated
+// and unavailable apps cannot be picked directly.
 func appAtMenuDisabled(st AppStatus) bool {
-	return st == appNeedsPermission
+	return st == appNeedsPermission || st == appUnavailable
 }

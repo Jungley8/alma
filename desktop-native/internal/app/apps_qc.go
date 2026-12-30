@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -50,6 +51,14 @@ func qcPeerDeviceID() string {
 	return "local"
 }
 
+// qcSnapshotDigest computes a deterministic SHA-256 over window metadata
+// and captured text using U+001F separators (matching active_context).
+func qcSnapshotDigest(bundleID, filePath, windowTitle, selection, value string) string {
+	joined := strings.Join([]string{bundleID, filePath, windowTitle, selection, "", value}, "\x1f")
+	sum := sha256.Sum256([]byte(joined))
+	return hex.EncodeToString(sum[:])
+}
+
 func qcCapturePeerOS() *QcPeerSnapshot {
 	if qcPeerDeviceID() == "" {
 		return nil // Web UI with no paired host: no capture, no pill
@@ -58,30 +67,28 @@ func qcCapturePeerOS() *QcPeerSnapshot {
 	if f == nil || hbIsOwnApp(f, os.Getpid()) {
 		return nil
 	}
+	filePath := hbDeref(f.DocumentPath)
+	if filePath == "" {
+		filePath = hbDeref(f.AppPath)
+	}
 	snap := &QcPeerSnapshot{
 		DeviceID:    qcPeerDeviceID(),
 		BundleID:    hbDeref(f.BundleID),
+		CGWindowID:  f.CGWindowID,
 		WindowTitle: hbDeref(f.WindowTitle),
+		FilePath:    filePath,
 		AppName:     hbDeref(f.AppName),
 		CapturedAt:  time.Now(),
 	}
 	if f.Pid != nil {
 		snap.PID = *f.Pid
 	}
-	text := ""
+	sel, val := "", ""
 	if f.FocusedElement != nil {
-		text = hbDeref(f.FocusedElement.TextSelection)
-		if text == "" {
-			text = hbDeref(f.FocusedElement.Value)
-		}
+		sel = hbDeref(f.FocusedElement.TextSelection)
+		val = hbDeref(f.FocusedElement.Value)
 	}
-	if text != "" {
-		sum := sha256.Sum256([]byte(text))
-		snap.SnapshotSha256 = hex.EncodeToString(sum[:])
-	}
-	if f.AppPath != nil {
-		snap.FilePath = *f.AppPath
-	}
+	snap.SnapshotSha256 = qcSnapshotDigest(snap.BundleID, snap.FilePath, snap.WindowTitle, sel, val)
 	return snap
 }
 
@@ -170,7 +177,7 @@ func (a *App) qcPeerPill(c *ui.Context, p *theme.Palette) {
 	row := ui.Row(c.Key("qc-peer-pill")).Margin(3.25, 6.5, 3.25, 6.5).Gap(6.5).AlignItems(ui.Center).
 		Radius(radiusMd).Border(1, p.Border).Background(p.Muted.Alpha(0.4)).Padding(4.875, 6.5)
 	row.Children(func() {
-		ui.Icon(c, appIcon("editor")).Size(14, 14).Shrink(0).TextColor(p.MutedForeground)
+		ui.Icon(c, appIconForBundle(snap.BundleID)).Size(14, 14).Shrink(0).TextColor(p.MutedForeground)
 		ui.Text(c, a.qcPeerTitle()).FontSize(textXs).LineHeight(1.25).FontWeight(500).TextColor(p.Foreground).
 			Grow(1).Shrink(1).MinWidth(0).MaxLines(1).Ellipsis("…")
 		if snap.Closed {

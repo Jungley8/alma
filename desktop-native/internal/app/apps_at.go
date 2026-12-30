@@ -12,17 +12,20 @@ import (
 // Screen C: the @ menu's "Connected apps" group (g0-ui-spec.md §3). It
 // sits at the top of the picker, before the reference groups. A
 // connected app becomes an @App token; one that is not connected opens
-// the Sign in card (screen D); one that needs a system permission is
-// greyed out (not hidden) and opens the Allow access card.
+// the Sign in card (screen D); permission-gated and unavailable apps are
+// greyed out (not hidden) and open their status card.
 
 // appsAtMenu is the cards the picker lists for the typed query.
 func (a *App) appsAtMenu(s *cmpRefState) []AppCard {
 	if s.kind != "" || s.invalid != "" || s.favActive() {
 		return nil
 	}
+	if !a.appsUI().loaded {
+		a.appsLoad(false)
+	}
 	q := strings.ToLower(strings.TrimSpace(s.query))
 	var out []AppCard
-	for _, c := range appsMockSource().Cards() {
+	for _, c := range a.appsCards() {
 		if q == "" || strings.Contains(strings.ToLower(c.Name), q) {
 			out = append(out, c)
 		}
@@ -82,6 +85,10 @@ func (a *App) appsAtPick(key string, card AppCard, text string, caret int) (stri
 		return a.cmpRefInsertOpt(key, cand, text, caret, true)
 	case appNotConnected, appNeedsSignin:
 		st.card = "needs_signin|" + card.ID
+		a.cmpRefS().want = false
+		return "", 0, false
+	case appUnavailable:
+		st.card = "unavailable|" + card.ID
 		a.cmpRefS().want = false
 		return "", 0, false
 	default: // needs_permission

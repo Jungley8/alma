@@ -10,9 +10,8 @@ import (
 )
 
 // The Connected Apps section (design/connected-apps/g0-ui-spec.md, screen A):
-// two groups of app cards, each with a status badge and one action, and a
-// 360px drawer that says what Alma can read and how many events exist.
-// The cards come from appsMockSource until the read-only gateway lands.
+// two groups of app cards backed by GET /api/apps, each with a status badge
+// and optional single action, plus a 360px drawer for details.
 
 func init() { settingsPages["apps"] = (*App).settingsApps }
 
@@ -22,20 +21,37 @@ type appsState struct {
 
 func appIcon(key string) *ui.SVG {
 	switch key {
-	case "editor":
+	case "sf:note.text", "apple-notes", "notes":
+		return pjiBookmark
+	case "sf:calendar", "apple-calendar", "calendar":
+		return cviCalendarDays
+	case "sf:curlybraces", "vscode", "editor":
 		return apIFileCode
 	case "terminal":
 		return apITerminal
-	case "notes":
-		return pjiBookmark
-	case "github":
+	case "sf:chevron.left.forwardslash.chevron.right", "github":
 		return cviGitBranch
-	case "linear":
+	case "sf:circle.hexagongrid", "linear":
 		return siWsKindListChecks
-	case "slack":
+	case "sf:number", "slack":
 		return pjiMessageSquareText
 	}
 	return snPlug
+}
+
+func appIconForBundle(bundleID string) *ui.SVG {
+	switch bundleID {
+	case "com.apple.Notes":
+		return pjiBookmark
+	case "com.apple.iCal":
+		return cviCalendarDays
+	case "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders":
+		return apIFileCode
+	case "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty",
+		"dev.warp.Warp-Stable", "org.alacritty", "net.kovidgoyal.kitty":
+		return apITerminal
+	}
+	return apIFileCode
 }
 
 // appBadgeColor is the badge's semantic tone: success for connected,
@@ -73,7 +89,8 @@ func (a *App) settingsApps(c *ui.Context, p *theme.Palette) {
 	s := &a.sw
 	st := pageState[appsState](s, "apps")
 	T := i18n.T
-	cards := appsMockSource().Cards()
+	a.appsLoad(false)
+	cards := a.appsCards()
 
 	sgPage(c, func() {
 		ui.Column(c).Gap(4).Children(func() {
@@ -112,6 +129,7 @@ func (a *App) settingsApps(c *ui.Context, p *theme.Palette) {
 }
 
 func (a *App) appsCard(c *ui.Context, p *theme.Palette, st *appsState, card AppCard) {
+	busy := a.appsUI().busy != nil && a.appsUI().busy[card.ID]
 	box := sgCardBox(c, p).Padding(sgPadY(), sgCardPadX).Gap(sgStackY).Grow(1).Basis(260).MinWidth(260)
 	box.OnClick(func() { st.sel = card.ID })
 	if st.sel == card.ID {
@@ -131,8 +149,12 @@ func (a *App) appsCard(c *ui.Context, p *theme.Palette, st *appsState, card AppC
 			} else {
 				ui.Box(c)
 			}
-			if sButton(c.Key("apps-act-"+card.ID), p, appActionVariant(card.Status), appActionLabel(card.Status), false).Clicked() {
-				st.sel = card.ID
+			if label := appActionLabel(card.Status); label != "" {
+				if sButton(c.Key("apps-act-"+card.ID), p, appActionVariant(card.Status), label, busy).Clicked() {
+					a.appsTriggerAction(card)
+				}
+			} else {
+				ui.Box(c)
 			}
 		})
 	})
@@ -140,6 +162,7 @@ func (a *App) appsCard(c *ui.Context, p *theme.Palette, st *appsState, card AppC
 
 func (a *App) appsDrawer(c *ui.Context, p *theme.Palette, st *appsState, card AppCard) {
 	T := i18n.T
+	busy := a.appsUI().busy != nil && a.appsUI().busy[card.ID]
 	ui.Overlay(c, func() {
 		root := ui.Box(c.Key("apps-drawer-root")).Absolute().Left(0).Top(0).Right(0).Bottom(0)
 		root.Modal()
@@ -163,8 +186,10 @@ func (a *App) appsDrawer(c *ui.Context, p *theme.Palette, st *appsState, card Ap
 							appsBadge(c, p, card.Status)
 						}
 					})
-					if sButton(c.Key("apps-drawer-act-"+card.ID), p, appActionVariant(card.Status), appActionLabel(card.Status), false).Clicked() {
-						st.sel = ""
+					if label := appActionLabel(card.Status); label != "" {
+						if sButton(c.Key("apps-drawer-act-"+card.ID), p, appActionVariant(card.Status), label, busy).Clicked() {
+							a.appsTriggerAction(card)
+						}
 					}
 				})
 				ui.Column(c).Gap(6).Children(func() {
@@ -183,7 +208,7 @@ func (a *App) appsDrawer(c *ui.Context, p *theme.Palette, st *appsState, card Ap
 				})
 				ui.Column(c).Gap(6).Children(func() {
 					mgLabelText(c, p, T("settings.apps.details", "Details")).FontSize(12).LineHeight(1.4)
-					if when := appConnectedOn(card.ID); when != "" {
+					if when := appConnectedOn(card); when != "" {
 						ui.Text(c, when).FontSize(textXs).LineHeight(lhXs).TextColor(p.MutedForeground)
 					}
 					ui.Text(c, appAccessLine(card.ID)).FontSize(textXs).LineHeight(lhXs).TextColor(p.MutedForeground)
