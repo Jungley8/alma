@@ -1,6 +1,7 @@
 package webhooks
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +24,10 @@ import (
 )
 
 var now0 = time.Unix(1_800_000_000, 0)
+
+// testWebhookKey is the 32-byte ALMA_SAFE_STORAGE_KEY the tests seal trigger
+// secrets with.
+var testWebhookKey = bytes.Repeat([]byte{9}, 32)
 
 func hm(key []byte, s string) string {
 	m := hmac.New(sha256.New, key)
@@ -158,6 +164,7 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	f := &fixture{now: now0}
 	f.s = &Service{Path: t.TempDir() + "/webhooks.json", Now: func() time.Time { return f.now },
+		Key:      func() []byte { return testWebhookKey },
 		LocalURL: func() string { return "http://127.0.0.1:23001" },
 		Deliver: func(_ context.Context, w Work) (string, error) {
 			f.mu.Lock()
@@ -204,8 +211,14 @@ func TestRoutesAndDeliveries(t *testing.T) {
 	if strings.Contains(string(list), secret) || !strings.Contains(string(list), "/api/webhooks/in/gh") {
 		t.Fatalf("list: %s", list)
 	}
-	if s := routetest.Obj(t, f.reg, "GET", "/api/webhooks/gh/secret", "", 200).Val("secret"); s != secret {
-		t.Fatalf("secret route: %v", s)
+	// The runtime plaintext read-back route is gone: a secret is only shown
+	// once, when it is created or rotated.
+	if rt := f.reg.Lookup(httptest.NewRequest("GET", "/api/webhooks/gh/secret", nil)); rt != nil {
+		t.Fatal("GET /api/webhooks/:name/secret is still registered")
+	}
+	// webhooks.json holds the secret sealed, never in the clear.
+	if b, err := os.ReadFile(f.s.Path); err != nil || strings.Contains(string(b), secret) {
+		t.Fatalf("webhooks.json holds the secret in the clear (%v): %s", err, b)
 	}
 
 	body := `{"ref":"refs/heads/main"}`
@@ -256,7 +269,7 @@ func TestRoutesAndDeliveries(t *testing.T) {
 	}
 
 	// The state outlives the service: dedupe still holds on a fresh one.
-	g := &Service{Path: f.s.Path, Now: func() time.Time { return f.now }}
+	g := &Service{Path: f.s.Path, Now: func() time.Time { return f.now }, Key: func() []byte { return testWebhookKey }}
 	r := httptest.NewRequest("POST", "/hooks/gh", strings.NewReader(body))
 	for k, v := range signed("push", "d1") {
 		r.Header.Set(k, v)
@@ -322,5 +335,110 @@ func TestSlackChallengeAndListener(t *testing.T) {
 	routetest.Want(t, f.reg, "PUT", "/api/webhooks/config", `{"listen":""}`, 200)
 	if f.s.Addr() != "" {
 		t.Fatal("still listening")
+	}
+}
+
+// Without ALMA_SAFE_STORAGE_KEY nothing is persisted in the clear: a trigger
+// with a secret cannot be saved, and a sealed trigger loaded without the key
+// never verifies a delivery (fail closed, 401).
+func TestSecretsFailClosedWithoutKey(t *testing.T) {
+	path := t.TempDir() + "/webhooks.json"
+	deliver := func(context.Context, Work) (string, error) { return "thread-1", nil }
+
+	withKey := &Service{Path: path, Now: func() time.Time { return now0 },
+		Key: func() []byte { return testWebhookKey }, Deliver: deliver}
+	reg := router.New("")
+	withKey.Register(reg)
+	t.Cleanup(withKey.Close)
+
+	created := routetest.Obj(t, reg, "POST", "/api/webhooks", `{"name":"gh","verify":"github","events":["push"]}`, 201)
+	secret, _ := created.Val("secret").(string)
+	if len(secret) != 64 {
+		t.Fatalf("create: %v", created)
+	}
+
+	noKey := &Service{Path: path, Now: func() time.Time { return now0 }, Deliver: deliver}
+	reg2 := router.New("")
+	noKey.Register(reg2)
+	t.Cleanup(noKey.Close)
+
+	// A new trigger cannot be saved: the write fails, and the file holds no
+	// secret in the clear (neither the old one nor the refused one).
+	routetest.Want(t, reg2, "POST", "/api/webhooks", `{"name":"other"}`, 500)
+	if b, err := os.ReadFile(path); err != nil || strings.Contains(string(b), secret) {
+		t.Fatalf("webhooks.json after a refused save (%v): %s", err, b)
+	}
+
+	// The sealed trigger is still there, but its secret cannot be opened: a
+	// delivery signed with it does not verify.
+	body := `{"ref":"refs/heads/main"}`
+	r := httptest.NewRequest("POST", "/hooks/gh", strings.NewReader(body))
+	r.Header.Set("X-GitHub-Event", "push")
+	r.Header.Set("X-GitHub-Delivery", "d-nokey")
+	r.Header.Set("X-Hub-Signature-256", Sign(secret, []byte(body)))
+	w := httptest.NewRecorder()
+	noKey.hookHandler().ServeHTTP(w, r)
+	noKey.Wait()
+	if w.Code != 401 {
+		t.Fatalf("delivery without the key: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestStartupSealsLegacyPlaintextSecrets(t *testing.T) {
+	path := t.TempDir() + "/webhooks.json"
+	const plain = "legacy-plain-secret"
+	legacy := `{"triggers":[{"name":"gh","enabled":true,"verify":"github","secret":"` + plain + `","target":"run","createdAt":1,"updatedAt":1,"delivered":0,"rejected":0}]}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deliver := func(context.Context, Work) (string, error) { return "thread-1", nil }
+
+	noKeyBoot := &Service{Path: path, Now: func() time.Time { return now0 }, Deliver: deliver}
+	noKeyBoot.Start()
+	noKeyBoot.Close()
+	if b, err := os.ReadFile(path); err != nil || !strings.Contains(string(b), plain) {
+		t.Fatalf("file corrupted without key (%v): %s", err, b)
+	}
+
+	withKey := &Service{Path: path, Now: func() time.Time { return now0 },
+		Key: func() []byte { return testWebhookKey }, Deliver: deliver}
+	withKey.Start()
+	defer withKey.Close()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"enc:`) || strings.Contains(string(b), plain) {
+		t.Fatalf("legacy secret not sealed at startup: %s", b)
+	}
+
+	postSigned := func(s *Service, delivery string) int {
+		body := `{"ref":"refs/heads/main"}`
+		r := httptest.NewRequest("POST", "/hooks/gh", strings.NewReader(body))
+		r.Header.Set("X-GitHub-Event", "push")
+		r.Header.Set("X-GitHub-Delivery", delivery)
+		r.Header.Set("X-Hub-Signature-256", Sign(plain, []byte(body)))
+		w := httptest.NewRecorder()
+		s.hookHandler().ServeHTTP(w, r)
+		s.Wait()
+		return w.Code
+	}
+	if code := postSigned(withKey, "d-1"); code != 202 {
+		t.Fatalf("delivery after startup seal: got %d, want 202", code)
+	}
+
+	reloaded := &Service{Path: path, Now: func() time.Time { return now0 },
+		Key: func() []byte { return testWebhookKey }, Deliver: deliver}
+	reloaded.Start()
+	defer reloaded.Close()
+	if code := postSigned(reloaded, "d-2"); code != 202 {
+		t.Fatalf("delivery after reload with key: got %d, want 202", code)
+	}
+
+	noKeyAfter := &Service{Path: path, Now: func() time.Time { return now0 }, Deliver: deliver}
+	noKeyAfter.Start()
+	defer noKeyAfter.Close()
+	if code := postSigned(noKeyAfter, "d-3"); code != 401 {
+		t.Fatalf("delivery after reload without key: got %d, want 401", code)
 	}
 }

@@ -34,6 +34,8 @@ type hbFrontApp struct {
 	BundleID         *string    `json:"bundleId"`
 	AppPath          *string    `json:"appPath"`
 	WindowTitle      *string    `json:"windowTitle"`
+	DocumentPath     *string    `json:"documentPath,omitempty"`
+	CGWindowID       int        `json:"cgWindowId,omitempty"`
 	URL              *string    `json:"url"`
 	FocusedElement   *hbFocused `json:"focusedElement"`
 	PermissionDenied bool       `json:"permissionDenied"`
@@ -81,6 +83,8 @@ type hbProbeFront struct {
 	BundleID     string `json:"bundleId"`
 	AppPath      string `json:"appPath"`
 	WindowTitle  string `json:"windowTitle"`
+	DocumentPath string `json:"documentPath"`
+	CGWindowID   int    `json:"cgWindowId"`
 	FocusedValue string `json:"focusedValue"`
 	SelectedText string `json:"selectedText"`
 }
@@ -99,8 +103,10 @@ func hbParseFront(out []byte) *hbFrontApp {
 		Pid:         &pid,
 		AppName:     hbStr(r.AppName),
 		BundleID:    hbStr(r.BundleID),
-		AppPath:     hbStr(r.AppPath),
-		WindowTitle: hbStr(r.WindowTitle),
+		AppPath:      hbStr(r.AppPath),
+		WindowTitle:  hbStr(r.WindowTitle),
+		DocumentPath: hbStr(r.DocumentPath),
+		CGWindowID:   r.CGWindowID,
 	}
 	v, s := hbStr(r.FocusedValue), hbStr(r.SelectedText)
 	if v != nil || s != nil {

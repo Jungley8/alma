@@ -37,6 +37,7 @@ import (
 	"github.com/yetone/alma/server-go/internal/httpx"
 	"github.com/yetone/alma/server-go/internal/lazyre"
 	"github.com/yetone/alma/server-go/internal/router"
+	"github.com/yetone/alma/server-go/internal/secrets"
 )
 
 // Group is the route group (ALMA_GO_ROUTES).
@@ -60,7 +61,7 @@ type Trigger struct {
 	Name          string   `json:"name"`
 	Enabled       bool     `json:"enabled"`
 	Verify        string   `json:"verify"`
-	Secret        string   `json:"secret,omitempty"`
+	Secret        string   `json:"secret,omitempty"` // plaintext in memory; sealed ("enc:") in webhooks.json
 	Prompt        string   `json:"prompt,omitempty"`
 	Target        string   `json:"target"`
 	ThreadID      string   `json:"threadId,omitempty"`
@@ -124,6 +125,10 @@ type Service struct {
 	Now func() time.Time
 	// LocalURL is the main server's base URL, for the addresses shown.
 	LocalURL func() string
+	// Key is ALMA_SAFE_STORAGE_KEY's 32-byte key (nil without one): a
+	// trigger's secret is sealed with it in webhooks.json, never written in
+	// the clear. Without a key, saving a trigger that has a secret fails.
+	Key func() []byte
 
 	mu      sync.Mutex
 	st      *state
@@ -159,14 +164,84 @@ func (s *Service) loadLocked() *state {
 	if s.st.Seen == nil {
 		s.st.Seen = map[string]int64{}
 	}
+	if s.openSecretsLocked() && s.Path != "" && s.key() != nil {
+		if err := s.saveLocked(); err != nil {
+			log.Printf("[Webhooks] %s: failed to seal legacy plaintext secrets: %v", s.Path, err)
+		} else {
+			log.Printf("[Webhooks] sealed legacy plaintext secrets in %s", s.Path)
+		}
+	}
 	return s.st
+}
+
+// openSecretsLocked turns a trigger's sealed secret ("enc:") back into the
+// plaintext the verifiers sign with. One that cannot be opened (no
+// ALMA_SAFE_STORAGE_KEY, or sealed with another key) is left as it is, so a
+// delivery signed with it fails verification instead of passing. It reports
+// whether any trigger still held a legacy plaintext secret on disk.
+func (s *Service) openSecretsLocked() (hasPlain bool) {
+	for _, t := range s.st.Triggers {
+		if t.Secret == "" {
+			continue
+		}
+		if !strings.HasPrefix(t.Secret, "enc:") {
+			hasPlain = true
+			continue // a webhooks.json written before secrets were sealed
+		}
+		key := s.key()
+		if key == nil {
+			log.Printf("[Webhooks] %q: the stored secret is sealed and ALMA_SAFE_STORAGE_KEY is not available", t.Name)
+			continue
+		}
+		v, err := secrets.OpenKey(key, t.Secret)
+		if err != nil || v == "" {
+			log.Printf("[Webhooks] %q: the stored secret cannot be opened: %v", t.Name, err)
+			continue
+		}
+		t.Secret = v
+	}
+	return hasPlain
+}
+
+func (s *Service) key() []byte {
+	if s.Key == nil {
+		return nil
+	}
+	return s.Key()
+}
+
+// sealedState is the state as webhooks.json holds it: every trigger's
+// secret sealed ("enc:"), never in the clear. A trigger whose secret cannot
+// be sealed fails the save, so a secret is never written unsealed.
+func (s *Service) sealedState() (*state, error) {
+	out := &state{Listen: s.st.Listen, Seen: s.st.Seen, Triggers: make([]*Trigger, len(s.st.Triggers))}
+	key := s.key()
+	for i, t := range s.st.Triggers {
+		cp := *t
+		if cp.Secret != "" && !strings.HasPrefix(cp.Secret, "enc:") {
+			if key == nil {
+				return nil, fmt.Errorf("webhook %q has a secret but ALMA_SAFE_STORAGE_KEY is not available", t.Name)
+			}
+			sealed, err := secrets.SealKey(key, cp.Secret)
+			if err != nil {
+				return nil, fmt.Errorf("webhook %q: %w", t.Name, err)
+			}
+			cp.Secret = sealed
+		}
+		out.Triggers[i] = &cp
+	}
+	return out, nil
 }
 
 func (s *Service) saveLocked() error {
 	if s.Path == "" || s.st == nil {
 		return nil
 	}
-	b, err := json.MarshalIndent(s.st, "", "  ")
+	st, err := s.sealedState()
+	if err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -557,8 +632,8 @@ func (s *Service) Close() {
 
 // ── management routes ───────────────────────────────────────────────────
 
-// view is a trigger as the API shows it: the secret only on create,
-// rotate and /secret.
+// view is a trigger as the API shows it: the secret only on create and
+// rotate (never read back from the server later).
 func (s *Service) view(t *Trigger, withSecret bool) map[string]any {
 	b, _ := json.Marshal(t)
 	var m map[string]any
@@ -619,10 +694,14 @@ func (in input) apply(t *Trigger) error {
 		t.Verify = v
 	}
 	if in.Secret != nil {
-		if len(strings.TrimSpace(*in.Secret)) < 8 {
+		secret := strings.TrimSpace(*in.Secret)
+		if len(secret) < 8 {
 			return errors.New("secret must be at least 8 characters")
 		}
-		t.Secret = strings.TrimSpace(*in.Secret)
+		if strings.HasPrefix(secret, "enc:") {
+			return errors.New(`secret must not start with "enc:" (reserved for the sealed form)`)
+		}
+		t.Secret = secret
 	}
 	if in.Prompt != nil {
 		t.Prompt = *in.Prompt
@@ -818,9 +897,6 @@ func (s *Service) Register(g *router.Registry) {
 	}
 	g.Handle(http.MethodGet, "/api/webhooks/:name", Group, false, withTrigger(func(_ http.ResponseWriter, _ *http.Request, t *Trigger, _ []byte) (int, any) {
 		return http.StatusOK, s.view(t, false)
-	}))
-	g.Handle(http.MethodGet, "/api/webhooks/:name/secret", Group, false, withTrigger(func(_ http.ResponseWriter, _ *http.Request, t *Trigger, _ []byte) (int, any) {
-		return http.StatusOK, map[string]any{"name": t.Name, "verify": t.Verify, "secret": t.Secret}
 	}))
 	g.Handle(http.MethodPut, "/api/webhooks/:name", Group, true, withTrigger(func(_ http.ResponseWriter, _ *http.Request, t *Trigger, body []byte) (int, any) {
 		var in input

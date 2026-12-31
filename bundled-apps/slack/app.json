@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "id": "slack",
+  "name": "Slack",
+  "description": "Read channels, threads, and messages you can see.",
+  "icon": "sf:number",
+  "group": "cloud",
+  "driver": "oauth-mcp",
+  "auth": {
+    "kind": "oauth",
+    "readScopes": [
+      "channels:read",
+      "channels:history",
+      "groups:read",
+      "groups:history",
+      "im:read",
+      "im:history",
+      "mpim:read",
+      "mpim:history",
+      "users:read",
+      "files:read",
+      "search:read.public",
+      "search:read.users"
+    ],
+    "writeScopes": ["chat:write", "files:write", "reactions:write", "pins:write"],
+    "resource": "https://mcp.slack.com",
+    "authorizationServer": "https://mcp.slack.com",
+    "pkce": "S256"
+  },
+  "endpoint": {
+    "kind": "remote-mcp",
+    "url": "https://mcp.slack.com/mcp"
+  },
+  "riskMap": {
+    "channels.list": "read",
+    "conversations.history": "read",
+    "conversations.replies": "read",
+    "search.messages": "read",
+    "users.list": "read",
+    "chat.postMessage": "commit",
+    "reactions.add": "commit"
+  },
+  "triggers": [
+    {
+      "id": "app-mention",
+      "title": "Slack · Mention",
+      "description": "Wakes when someone mentions your connected Slack account in a channel you pick.",
+      "source": { "kind": "outbound-ws", "provider": "slack.socket_mode" },
+      "eventTypes": ["app_mention"],
+      "inputs": [{ "key": "channel", "label": "Channel", "type": "string", "pattern": "^[CGD][A-Z0-9]{6,20}$", "required": true }],
+      "match": {
+        "all": [{ "field": "channel", "op": "eq", "value": "{{input.channel}}" }]
+      },
+      "dedupeKey": "slack:{{event.id}}",
+      "prompt": "Someone mentioned you in Slack channel {{input.channel}}. Read the external event data below and draft a reply.",
+      "targets": ["thread", "bot"],
+      "filterSchemaVersion": 1
+    }
+  ]
+}

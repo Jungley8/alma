@@ -1,28 +1,65 @@
 package mcpoauth
 
 import (
+	"context"
 	"database/sql"
-	"encoding/base64"
+	"errors"
+	"log"
 	"math"
 	"strings"
 
 	"github.com/yetone/alma/server-go/internal/dbrow"
 	"github.com/yetone/alma/server-go/internal/jsonx"
+	"github.com/yetone/alma/server-go/internal/secrets"
 )
 
 // The mcp_oauth_tokens rows, as databaseService's getMCPOAuthTokenByServerId,
 // saveMCPOAuthToken, updateMCPOAuthToken and deleteMCPOAuthToken keep them.
 //
-// Secret values are written as encryptString does: the Go server always
-// runs with the headless Node server, whose safeStorage shim is never
-// available, so a value is its base64 (decryptString: Buffer.from(…,
-// 'base64')).
+// Secret values are sealed at rest with ALMA_SAFE_STORAGE_KEY ("enc:" +
+// AES-256-GCM, the secrets table's format): a stored token is never written
+// in the clear again. Rows written before that hold the old form — base64
+// (decryptString: Buffer.from(…, 'base64')) — and are still opened so an
+// existing install keeps working; the next write seals them.
 
-func encrypt(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+// StorageKey is ALMA_SAFE_STORAGE_KEY's 32-byte key (nil without one), set
+// by the server the way providers.KeyRoutesKey is. Without a key a secret is
+// never written: encrypt fails closed.
+var StorageKey func() []byte
 
-// decrypt is Buffer.from(s, 'base64').toString('utf8'): both alphabets,
-// other characters skipped, stopping at padding.
-func decrypt(s string) string {
+func storageKey() []byte {
+	if StorageKey == nil {
+		return nil
+	}
+	return StorageKey()
+}
+
+// errNoStorageKey: a token cannot be stored sealed without the keychain key.
+var errNoStorageKey = errors.New("mcpoauth: ALMA_SAFE_STORAGE_KEY is not available; refusing to store a token unsealed")
+
+// encrypt is the stored form of a token value: sealed with the keychain key.
+// "" stays "" (callers write NULL for it); without a key, or when the seal
+// fails, it returns an error — never a plaintext value.
+func encrypt(s string) (string, error) {
+	if s == "" {
+		return "", nil
+	}
+	key := storageKey()
+	if key == nil {
+		return "", errNoStorageKey
+	}
+	sealed, err := secrets.SealKey(key, s)
+	if err != nil {
+		return "", err
+	}
+	return sealed, nil
+}
+
+// decrypt opens a stored token value: "enc:" sealed with the keychain key, or
+// a legacy row's base64 (Buffer.from(s, 'base64').toString('utf8'): both
+// alphabets, other characters skipped, stopping at padding). "" when the
+// value cannot be opened (no key, or a row another key sealed).
+func decodeBase64(s string) []byte {
 	var bits, n uint
 	out := make([]byte, 0, len(s)*3/4)
 	for i := 0; i < len(s); i++ {
@@ -53,7 +90,110 @@ func decrypt(s string) string {
 			bits &= 1<<n - 1
 		}
 	}
+	return out
+}
+
+func decrypt(s string) string {
+	if strings.HasPrefix(s, "enc:") {
+		v, err := secrets.OpenKey(storageKey(), s)
+		if err != nil || v == "" {
+			log.Printf("[MCP OAuth] a stored token cannot be opened (is ALMA_SAFE_STORAGE_KEY set?): %v", err)
+		}
+		return v
+	}
+	out := decodeBase64(s)
+	if secrets.Sealed(out) {
+		v, err := secrets.OpenSealed(storageKey(), out)
+		if err != nil {
+			log.Printf("[MCP OAuth] a stored token cannot be opened (is ALMA_SAFE_STORAGE_KEY set?): %v", err)
+		}
+		return v
+	}
 	return jsonx.DecodeUTF8(out)
+}
+
+// SealLegacy seals any legacy base64-encoded plaintext rows in
+// mcp_oauth_tokens (client_secret, access_token, refresh_token) using key
+// ("enc:" AES-256-GCM). Rows already sealed ("enc:" or Node safeStorage
+// "\x00an1" blobs) are left untouched. Returns the number of rows updated.
+func SealLegacy(ctx context.Context, db *sql.DB, key []byte) (int, error) {
+	if db == nil || len(key) == 0 {
+		return 0, nil
+	}
+	rows, err := db.QueryContext(ctx, `SELECT id, client_secret, access_token, refresh_token FROM mcp_oauth_tokens`)
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table") {
+			return 0, nil
+		}
+		return 0, err
+	}
+	type legacyRow struct {
+		id, clientSecret, accessToken, refreshToken string
+	}
+	var todo []legacyRow
+	for rows.Next() {
+		var id, cs, at, rt any
+		if err := rows.Scan(&id, &cs, &at, &rt); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		todo = append(todo, legacyRow{
+			id:           text(id),
+			clientSecret: text(cs),
+			accessToken:  text(at),
+			refreshToken: text(rt),
+		})
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	sealIfLegacy := func(v string) (string, bool, error) {
+		if v == "" || strings.HasPrefix(v, "enc:") {
+			return "", false, nil
+		}
+		raw := decodeBase64(v)
+		if secrets.Sealed(raw) {
+			return "", false, nil
+		}
+		plain := jsonx.DecodeUTF8(raw)
+		if plain == "" {
+			return "", false, nil
+		}
+		sealed, err := secrets.SealKey(key, plain)
+		if err != nil {
+			return "", false, err
+		}
+		return sealed, true, nil
+	}
+	sealedRows := 0
+	for _, r := range todo {
+		var cols []col
+		for _, field := range []struct {
+			name, val string
+		}{
+			{"client_secret", r.clientSecret},
+			{"access_token", r.accessToken},
+			{"refresh_token", r.refreshToken},
+		} {
+			sealed, changed, err := sealIfLegacy(field.val)
+			if err != nil {
+				return sealedRows, err
+			}
+			if changed {
+				cols = append(cols, col{field.name, sealed})
+			}
+		}
+		if len(cols) == 0 {
+			continue
+		}
+		set, args := setClause(cols)
+		if _, err := db.ExecContext(ctx, `UPDATE mcp_oauth_tokens SET `+set+` WHERE id = ?`, append(args, r.id)...); err != nil {
+			return sealedRows, err
+		}
+		sealedRows++
+	}
+	return sealedRows, nil
 }
 
 // row is the part of a token row the flow reads.

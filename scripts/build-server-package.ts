@@ -179,6 +179,7 @@ for (const worker of workers) {
 // Resources, laid out like the desktop app's Resources dir.
 const resources = path.join(stage, 'resources');
 copy(path.join(root, 'electron/skills/bundled'), path.join(resources, 'bundled-skills'));
+if (fs.existsSync(path.join(root, 'bundled-apps'))) copy(path.join(root, 'bundled-apps'), path.join(stage, 'bundled-apps'));
 copy(path.join(root, 'bin/alma'), path.join(resources, 'cli', 'alma'));
 copy(path.join(root, 'electron/tts'), path.join(resources, 'tts'));
 copy(path.join(root, 'electron/chrome-extension'), path.join(resources, 'chrome-extension'));

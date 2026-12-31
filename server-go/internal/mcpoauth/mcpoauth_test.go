@@ -46,7 +46,7 @@ func TestURL(t *testing.T) {
 
 func TestDecrypt(t *testing.T) {
 	for _, s := range []string{"", "a", "héllo", "token-with/+_-chars"} {
-		if got := decrypt(encrypt(s)); got != s {
+		if got := decrypt(enc(s)); got != s {
 			t.Fatalf("%q -> %q", s, got)
 		}
 	}

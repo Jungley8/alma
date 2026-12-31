@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "id": "apple-calendar",
+  "name": "Apple Calendar",
+  "description": "Read your calendars and upcoming events.",
+  "icon": "sf:calendar",
+  "group": "local",
+  "driver": "native-bridge",
+  "auth": {
+    "kind": "local",
+    "readScopes": [],
+    "writeScopes": [],
+    "tcc": ["calendar"]
+  },
+  "endpoint": {
+    "kind": "native-bridge",
+    "bundleId": "com.apple.iCal",
+    "bridge": "caltool"
+  },
+  "riskMap": {
+    "list_calendars": "read",
+    "upcoming_events": "read",
+    "search_events": "read",
+    "get_event": "read"
+  },
+  "triggers": [
+    {
+      "id": "calendar-soon",
+      "title": "Calendar · Before an event",
+      "description": "Wakes when an event on a calendar you pick starts soon.",
+      "source": { "kind": "local-watch", "watcher": "calendar-soon", "defaults": { "minutesBefore": 15 } },
+      "eventTypes": ["calendar.upcoming"],
+      "inputs": [
+        { "key": "calendar", "label": "Calendar", "type": "calendar", "required": true },
+        { "key": "minutesBefore", "label": "Minutes before", "type": "integer", "min": 5, "max": 120, "default": 15 }
+      ],
+      "match": {
+        "all": [{ "field": "calendarId", "op": "eq", "value": "{{input.calendar}}" }]
+      },
+      "dedupeKey": "cal:{{event.id}}:{{event.occurredAt}}",
+      "prompt": "An event on {{input.calendar}} starts at {{event.occurredAt}}. Read the event details and prepare talking points.",
+      "targets": ["thread", "bot", "room"],
+      "filterSchemaVersion": 1
+    }
+  ]
+}

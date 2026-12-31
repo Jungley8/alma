@@ -510,6 +510,7 @@ func nowMs() int64 { return nowMsFn() }
 func (a *App) refreshAll() {
 	a.fetchThreads()
 	a.botsRefresh()
+	a.appsLoad(false)
 	a.sb.pers.stale = true // and which is Alma's (sidebar_personal.go)
 	for id, ts := range a.states {
 		ts.readTries = 0

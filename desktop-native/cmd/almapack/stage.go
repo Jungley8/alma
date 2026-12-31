@@ -521,6 +521,15 @@ func (p *packer) stage() error {
 	optional("electron/tts", "tts")
 	optional("electron/chrome-extension", "chrome-extension")
 	optional("public/AppIcons", "AppIcons")
+	// Connected Apps: bundled-apps/<id>/app.json is read by the Go server
+	// (internal/apps), which looks for bundled-apps beside the app's Resources.
+	if src := filepath.Join(p.repo, "bundled-apps"); exists(src) {
+		if err := copyTree(src, filepath.Join(res, "bundled-apps")); err != nil {
+			return fmt.Errorf("bundled-apps: %w", err)
+		}
+	} else {
+		logf("Not bundling bundled-apps: not in the repo")
+	}
 	if err := buildWeb(p.wt, filepath.Join(rs, "web"), p.version); err != nil { // web.go: the Web UI alma-server serves
 		return err
 	}

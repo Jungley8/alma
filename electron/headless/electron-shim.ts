@@ -234,28 +234,21 @@ export const ipcMain = {
 // safeStorage
 // ---------------------------------------------------------------------------
 
-// Stays key-less: the OAuth/MCP/Copilot token stores it serves are also
-// read and written by the Go server (server-go mcpoauth, claudesub) in
-// their plain form.
-export const safeStorage = {
-    isEncryptionAvailable(): boolean {
-        return false;
-    },
-    encryptString(plainText: string): Buffer {
-        // Fallback: base64 encode (NOT secure — used only when safeStorage unavailable)
-        return Buffer.from(plainText, 'utf-8');
-    },
-    decryptString(encrypted: Buffer): string {
-        return encrypted.toString('utf-8');
-    },
-};
-
 /**
  * Real OS-backed encryption for the secrets table (secretsService): the
  * native app's keychain key, ALMA_SAFE_STORAGE_KEY. See ./safe-storage.ts.
  * Not part of Electron's API; secretsService falls back to safeStorage.
  */
 export const keychainSafeStorage = createSafeStorage(process.env);
+
+/**
+ * safeStorage is that same keychain store: with ALMA_SAFE_STORAGE_KEY in the
+ * environment (the native app) it seals with the "\0an1" AES-256-GCM format
+ * server-go opens (secrets.OpenSealed), and without one (a plain alma-server)
+ * isEncryptionAvailable() is false so callers keep their own plaintext paths.
+ * Values the old key-less shim wrote (UTF-8) still read back unchanged.
+ */
+export const safeStorage = keychainSafeStorage;
 
 // ---------------------------------------------------------------------------
 // shell

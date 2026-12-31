@@ -1351,6 +1351,48 @@ func (m *migrator) createTables() {
 		m.must(`CREATE INDEX IF NOT EXISTS idx_bot_group_memberships_target ON bot_group_memberships(target_kind, platform, target_id)`)
 		m.must(`CREATE INDEX IF NOT EXISTS idx_bot_group_memberships_bot ON bot_group_memberships(bot_id)`)
 	})
+	// Connected Apps (M1): one connection state per app, the one-time OAuth
+	// PKCE states, and a secret-free call audit. The credentials themselves
+	// live in mcp_oauth_tokens under the fixed primary key app:<appId>.
+	m.must(`
+            CREATE TABLE IF NOT EXISTS app_connections (
+                app_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL DEFAULT 'not_connected',
+                account TEXT,
+                scopes TEXT,
+                last_error TEXT,
+                health TEXT NOT NULL DEFAULT 'ok',
+                health_code TEXT,
+                connected_at TEXT,
+                updated_at TEXT NOT NULL
+            )
+        `)
+	m.must(`
+            CREATE TABLE IF NOT EXISTS app_oauth_states (
+                state TEXT PRIMARY KEY,
+                app_id TEXT NOT NULL,
+                code_verifier TEXT NOT NULL,
+                redirect_uri TEXT NOT NULL,
+                resource TEXT,
+                token_endpoint TEXT,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL
+            )
+        `)
+	m.must(`
+            CREATE TABLE IF NOT EXISTS app_call_audit (
+                id TEXT PRIMARY KEY,
+                app_id TEXT NOT NULL,
+                verb TEXT NOT NULL,
+                risk TEXT NOT NULL,
+                outcome TEXT NOT NULL,
+                caller TEXT,
+                created_at TEXT NOT NULL
+            )
+        `)
+	m.try(func() {
+		m.must(`CREATE INDEX IF NOT EXISTS idx_app_call_audit_app ON app_call_audit(app_id, created_at)`)
+	})
 	// Fix: prior metadata migration left FK references pointing to "chat_messages_old"
 	// in gallery_images and usage_records tables. Recreate those tables with correct FK.
 	m.tryCatch(func() {

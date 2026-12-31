@@ -1,0 +1,21 @@
+{
+  "name": "github",
+  "version": "0.1.13-77c10e110b37",
+  "description": "Inspect repositories, triage pull requests and issues, debug CI, and publish changes through a hybrid GitHub connector and CLI workflow.",
+  "author": { "name": "OpenAI", "email": "support@openai.com", "url": "https://openai.com/" },
+  "license": "MIT",
+  "keywords": ["github", "pull requests", "issues", "ci"],
+  "apps": "./.app.json",
+  "interface": {
+    "displayName": "GitHub",
+    "shortDescription": "Triage PRs, issues, CI, and publish flows",
+    "developerName": "OpenAI",
+    "category": "Developer Tools",
+    "capabilities": ["Interactive", "Write"],
+    "websiteURL": "https://github.com/",
+    "composerIcon": "./assets/github-small.svg",
+    "logo": "./assets/github.png",
+    "screenshots": [],
+    "brandColor": "#24292F"
+  }
+}

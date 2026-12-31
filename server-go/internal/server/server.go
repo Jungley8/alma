@@ -39,6 +39,7 @@ import (
 	"github.com/yetone/alma/server-go/internal/afterturn"
 	"github.com/yetone/alma/server-go/internal/agentplugins"
 	"github.com/yetone/alma/server-go/internal/agents"
+	"github.com/yetone/alma/server-go/internal/apps"
 	"github.com/yetone/alma/server-go/internal/attachments"
 	"github.com/yetone/alma/server-go/internal/authbase"
 	"github.com/yetone/alma/server-go/internal/board"
@@ -1029,6 +1030,8 @@ func New(cfg Config) *Server {
 	secrets.Register(r, s.DB)
 	secrets.RegisterKeyedWrites(r, s.DB, s.Bridge.SecretsWritten, func() string { return s.nodeGetenvOS()("ALMA_SAFE_STORAGE_KEY") }) // B52, G332
 	providers.KeyRoutesKey = func() string { return s.nodeGetenvOS()("ALMA_SAFE_STORAGE_KEY") }                                       // G338
+	mcpoauth.StorageKey = func() []byte { return secrets.Key(s.nodeGetenvOS()("ALMA_SAFE_STORAGE_KEY")) }                             // sealed mcp_oauth_tokens
+	apps.StorageKey = func() []byte { return secrets.Key(s.nodeGetenvOS()("ALMA_SAFE_STORAGE_KEY")) }                                 // connected-app oauth tokens
 	prompts.Register(r, s.DB)
 	customthemes.Register(r, s.DB, s.settingsChannel())
 	(&agents.Service{DB: s.DB, Tasks: s.agentTasks, Task: s.agentTask}).Register(r) // B35
@@ -1508,6 +1511,11 @@ func New(cfg Config) *Server {
 	(&computeruse.Service{DB: s.DB, Settings: s.Settings.Stored}).Register(r)
 	s.cuDriver = &computeruse.Driver{Daemon: s.computerUseDaemon, Shutdown: s.computerUseShutdown, Activity: s.cuActivity} // G227: idle, the daemon is Go's
 	s.cuDriver.Register(r)
+	(&apps.Service{
+		DB:        s.DB,
+		Companion: s.cuDriver,
+		LocalURL:  func() string { return "http://127.0.0.1:" + strconv.Itoa(cfg.PublicPort) },
+	}).Register(r) // Connected Apps registry + read-only gateway
 	remotehosts.Register(r, &remotehosts.Service{Daemons: s.remoteFS, DB: s.DB, Status: s.remoteHostStatuses, Dispose: s.remoteHostDispose, ThreadSync: s.Bridge.ThreadSync, Report: s.remoteHostReport})
 	hooks.Register(r, &hooks.Service{Bridge: s.Bridge.Hooks}) // B33: GET/PUT/reload through hooksManager
 	groups.Register(r, func(ctx context.Context, route string, chatID float64, body *jsonx.Object) (int, *jsonx.Object, bool) {
@@ -2278,6 +2286,7 @@ func New(cfg Config) *Server {
 	s.Personal.Register(r)
 	s.initBots(ths, crReads.Gen)
 	s.Webhooks = &webhooks.Service{Deliver: s.webhookDeliver(personalHost), // Discord: Taichi94
+		Key:      func() []byte { return secrets.Key(s.nodeGetenvOS()("ALMA_SAFE_STORAGE_KEY")) },
 		LocalURL: func() string { return "http://127.0.0.1:" + strconv.Itoa(cfg.PublicPort) }}
 	if cfg.DataDir != "" {
 		s.Webhooks.Path = filepath.Join(cfg.DataDir, "webhooks.json")
@@ -2745,6 +2754,13 @@ func (s *Server) openDB() {
 	}
 	if err := s.sideChats.LoadFrom(context.Background(), db, sidechat.IDs); err != nil {
 		log.Printf("[threads] read the side chats: %v", err)
+	}
+	if key := secrets.Key(s.nodeGetenvOS()("ALMA_SAFE_STORAGE_KEY")); len(key) > 0 {
+		if n, err := mcpoauth.SealLegacy(context.Background(), db, key); err != nil {
+			log.Printf("[MCP OAuth] seal legacy tokens: %v", err)
+		} else if n > 0 {
+			log.Printf("[MCP OAuth] sealed %d legacy OAuth token row(s) at startup", n)
+		}
 	}
 	s.db = db
 	go s.backfillLeadParentIds(context.Background(), db)

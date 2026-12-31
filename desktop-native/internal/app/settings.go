@@ -175,6 +175,7 @@ type settingsTab struct {
 var settingsTabs = []settingsTab{
 	{"general", "settings.general.title", "General", snCog},
 	{"providers", "settings.providers.title", "Providers", snBot},
+	{"apps", "settings.apps.title", "Connected Apps", snPlug},
 	{"agents", "settings.agents.title", "Agents", snGitBranch},
 	{"channels", "settings.channels.title", "Channels", snRadio},
 	{"workspace", "workspace.title", "Projects", snFolderOpen},
@@ -224,6 +225,7 @@ func (t settingsTab) name() string {
 // Electron build keys it (by tab id where they agree).
 var settingsSearchKeywords = map[string]string{
 	"general":           "tool model vision coding agent app icon language default notification herdr 通用 工具模型 视觉 语言 图标 通知 智能体",
+	"apps":              "apps connectors integrations connected 应用 连接器 集成 已连接",
 	"providers":         "api key base url model openai anthropic gemini copilot provider 供应商 密钥 模型",
 	"agents":            "agent subagent profile crew 智能体 代理",
 	"channels":          "telegram discord feishu lark dingtalk weixin wechat raft bot channel 频道 飞书 钉钉 微信 external 外部对话 会话列表",

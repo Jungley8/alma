@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "id": "apple-notes",
+  "name": "Apple Notes",
+  "description": "Read the note or selection you are looking at, and search your notes.",
+  "icon": "sf:note.text",
+  "group": "local",
+  "driver": "macos-cu",
+  "auth": {
+    "kind": "local",
+    "readScopes": [],
+    "writeScopes": [],
+    "tcc": ["accessibility"]
+  },
+  "endpoint": {
+    "kind": "macos-cu",
+    "bundleId": "com.apple.Notes"
+  },
+  "riskMap": {
+    "active_context": "read",
+    "list_folders": "read",
+    "list_notes": "read",
+    "search_notes": "read",
+    "read_note": "read"
+  },
+  "triggers": [],
+  "intents": [
+    {
+      "id": "show-note",
+      "verb": "read_note",
+      "urlTemplate": "notes://showNote?identifier={identifier}",
+      "schemes": ["notes", "applenotes"],
+      "bundleId": "com.apple.Notes",
+      "params": [
+        {
+          "name": "identifier",
+          "required": true,
+          "pattern": "^[A-Za-z0-9:=+/_-]{1,200}$",
+          "maxLength": 200,
+          "urlSafe": true
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "vscode",
+  "name": "Visual Studio Code",
+  "description": "Read the file, selection, and errors in the editor you are working in.",
+  "icon": "sf:curlybraces",
+  "group": "local",
+  "driver": "companion-ipc",
+  "auth": {
+    "kind": "local",
+    "readScopes": [],
+    "writeScopes": [],
+    "tcc": []
+  },
+  "endpoint": {
+    "kind": "ide-ipc",
+    "bundleId": "com.microsoft.VSCode",
+    "socketName": "alma-companion-vscode"
+  },
+  "riskMap": {
+    "active_context": "read",
+    "list_editors": "read",
+    "diagnostics": "read",
+    "preview_patch": "draft",
+    "apply_edit": "commit"
+  },
+  "triggers": []
+}

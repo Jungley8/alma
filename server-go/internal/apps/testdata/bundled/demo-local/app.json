@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "demo-local",
+  "name": "Demo Local",
+  "driver": "macos-cu",
+  "group": "local",
+  "auth": { "kind": "local", "readScopes": [], "writeScopes": [], "tcc": ["accessibility"] },
+  "endpoint": { "kind": "macos-cu", "bundleId": "com.example.Demo" },
+  "riskMap": { "active_context": "read", "edit_note": "draft" }
+}

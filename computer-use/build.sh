@@ -22,6 +22,8 @@ SOURCES=(
     "$SRC_DIR/Protocol.swift"
     "$SRC_DIR/FeatureFlags.swift"
     "$SRC_DIR/ElementStore.swift"
+    "$SRC_DIR/ActiveContextText.swift"
+    "$SRC_DIR/ActiveContext.swift"
     "$SRC_DIR/AXBridge.swift"
     "$SRC_DIR/EventDispatch.swift"
     "$SRC_DIR/RemoteControl.swift"

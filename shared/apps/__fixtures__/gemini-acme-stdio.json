@@ -1,0 +1,12 @@
+{
+  "name": "acme-local",
+  "version": "1.0.0",
+  "description": "Local Acme server.",
+  "mcpServers": {
+    "local": {
+      "command": "npx",
+      "args": ["-y", "@acme/mcp"],
+      "env": { "ACME_TOKEN": "secret-value-should-not-leak", "notAnEnv": "x" }
+    }
+  }
+}

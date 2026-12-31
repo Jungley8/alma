@@ -7,6 +7,7 @@ import "github.com/yetone/alma/desktop-native/internal/i18n"
 var paletteNav = []paletteNavItem{
 	{id: "general", labelKey: "settings.general.title", label: "General", keywords: []string{"general", "language", "theme", "tray", "autostart"}, icon: piCog},
 	{id: "providers", labelKey: "settings.providers.title", label: "Providers", keywords: []string{"providers", "api", "keys", "openai", "anthropic", "gemini"}, icon: piBot},
+	{id: "apps", labelKey: "settings.apps.title", label: "Connected Apps", keywords: []string{"apps", "connectors", "integrations", "connected"}, icon: piPlug},
 	{id: "agents", labelKey: "settings.agents.title", label: "Agents", keywords: []string{"agents", "orchestration"}, icon: piGitBranch},
 	{id: "channels", labelKey: "settings.channels.title", label: "Channels", keywords: []string{"channels", "telegram", "discord", "feishu", "dingtalk"}, icon: piRadio},
 	{id: "workspace", labelKey: "workspace.title", label: "Projects", keywords: []string{"workspace", "project", "worktree"}, icon: piFolderOpen},

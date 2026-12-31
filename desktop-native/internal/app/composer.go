@@ -73,6 +73,7 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 	if noModel && (!home || a.routed != "") {
 		a.cmpNoModelHint(c, p)
 	}
+	a.appsStatusCardsSlot(c, p) // apps_cards.go: inline status cards (screen D)
 	form := ui.Column(c).Border(1, p.Border)
 	// Concentric with the window's corner (n1_wincorners.go); the hero
 	// sits mid-page and keeps the chat composer's radius.
@@ -180,6 +181,7 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 		if !home {
 			a.n3aReplyBar(c, p, key) // n3a_reply.go: ComposerReplyBar
 		}
+		a.appsPill(c, p, key) // apps_pill.go: App Context Pill (screen B)
 		a.cmpAttachments(c, p, key)
 		// pk_stage.go: staged element picks
 		a.pkChips(c, p, key)

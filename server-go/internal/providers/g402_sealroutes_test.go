@@ -106,17 +106,22 @@ func TestG402SavesSealedKeyRoutes(t *testing.T) {
 	}
 }
 
-// Without the keychain key the key is kept "plain:", as Node keeps it; with
-// no key source at all the write is Node's.
-func TestG402PlainWithoutKey(t *testing.T) {
+// Without the keychain key a key route is never written "plain:": the write
+// is left to Node (errDefer), with no key source at all as well.
+func TestG402NoPlainWithoutKey(t *testing.T) {
+	key := []byte("0123456789abcdef0123456789abcdef")
 	g402Key(t, nil)
 	r := newRig(t)
+	if _, err := r.do(t, "POST", "/api/providers", `{"id":"p2","name":"GW","type":"openai","keyRoutes":[{"id":"r","apiKey":"sk-p"}]}`); err != errDefer {
+		t.Fatalf("no keychain key: %v", err)
+	}
+	g402Key(t, key)
 	if w, err := r.do(t, "POST", "/api/providers", `{"id":"p2","name":"GW","type":"openai","keyRoutes":[{"id":"r","apiKey":"sk-p"}]}`); err != nil || w.Code != 201 {
 		t.Fatalf("create: %v %d", err, w.Code)
 	}
-	routes := g402Stored(t, r, "p2")
-	if got := routes[0].(*jsonx.Object).Val("apiKey"); got != "plain:"+base64.StdEncoding.EncodeToString([]byte("sk-p")) {
-		t.Fatalf("plain form %v", got)
+	g402Key(t, nil)
+	if _, err := r.do(t, "PUT", "/api/providers/p2", `{"keyRoutes":[{"id":"r","apiKey":"sk-q"}]}`); err != errDefer {
+		t.Fatalf("no keychain key on update: %v", err)
 	}
 	KeyRoutesKey = nil
 	if _, err := r.do(t, "PUT", "/api/providers/p2", `{"keyRoutes":[{"id":"r","apiKey":"sk-q"}]}`); err != errDefer {

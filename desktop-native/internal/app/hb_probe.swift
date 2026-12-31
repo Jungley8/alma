@@ -1,6 +1,30 @@
 import AppKit
 import ApplicationServices
+import CoreGraphics
 import Foundation
+
+@_silgen_name("_AXUIElementGetWindow")
+func _AXUIElementGetWindow(_ element: AXUIElement, _ idOut: UnsafeMutablePointer<CGWindowID>) -> AXError
+
+func frontCGWindowID(pid: pid_t, axWin: AXUIElement?) -> Int {
+    if let win = axWin {
+        var wid: CGWindowID = 0
+        if _AXUIElementGetWindow(win, &wid) == .success, wid != 0 {
+            return Int(wid)
+        }
+    }
+    guard let rawList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], .zero) as? [[String: Any]] else {
+        return 0
+    }
+    for info in rawList {
+        guard let owner = info[kCGWindowOwnerPID as String] as? pid_t, owner == pid else { continue }
+        guard let layer = info[kCGWindowLayer as String] as? Int, layer == 0 else { continue }
+        if let num = info[kCGWindowNumber as String] as? Int, num != 0 {
+            return num
+        }
+    }
+    return 0
+}
 
 let TEXT_BUDGET = 8000
 let MAX_DEPTH = 30
@@ -91,11 +115,21 @@ func modeFront() {
 
     let appEl = AXUIElementCreateApplication(pid)
     var windowTitle = ""
+    var documentPath = ""
     var focusedValue = ""
     var selectedText = ""
+    var axWin: AXUIElement? = nil
 
     if let win = axElementAttr(appEl, kAXFocusedWindowAttribute as String) {
+        axWin = win
         windowTitle = axStringAttr(win, kAXTitleAttribute as String) ?? ""
+        if let rawDoc = axStringAttr(win, kAXDocumentAttribute as String), !rawDoc.isEmpty {
+            if let u = URL(string: rawDoc), u.isFileURL {
+                documentPath = u.path
+            } else {
+                documentPath = rawDoc
+            }
+        }
         if let focused = axElementAttr(win, kAXFocusedUIElementAttribute as String) {
             if let v = axStringAttr(focused, kAXValueAttribute as String), !v.isEmpty {
                 focusedValue = String(v.prefix(2000))
@@ -105,13 +139,16 @@ func modeFront() {
             }
         }
     }
+    let cgWindowId = frontCGWindowID(pid: pid, axWin: axWin)
 
     print("{\"ok\":true,\"pid\":" + String(pid) +
           ",\"appName\":\"" + jsonEscape(appName) +
           "\",\"bundleId\":\"" + jsonEscape(bundleId) +
           "\",\"appPath\":\"" + jsonEscape(appPath) +
           "\",\"windowTitle\":\"" + jsonEscape(windowTitle) +
-          "\",\"focusedValue\":\"" + jsonEscape(focusedValue) +
+          "\",\"documentPath\":\"" + jsonEscape(documentPath) +
+          "\",\"cgWindowId\":" + String(cgWindowId) +
+          ",\"focusedValue\":\"" + jsonEscape(focusedValue) +
           "\",\"selectedText\":\"" + jsonEscape(selectedText) +
           "\"}")
 }
