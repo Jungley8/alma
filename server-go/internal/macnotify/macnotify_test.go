@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"runtime"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 	"unicode/utf16"
@@ -234,6 +235,23 @@ func TestDecodeRecord(t *testing.T) {
 func TestApps(t *testing.T) {
 	if AppName("com.apple.MobileSMS") != "Messages" || AppName("com.example.coolapp") != "Coolapp" || AppName("_system_center_:x") != "X" {
 		t.Fatal(AppName("com.apple.MobileSMS"), AppName("com.example.coolapp"))
+	}
+	for id, want := range map[string]string{
+		"com.microsoft.edgemac":     "Microsoft Edge",
+		"com.microsoft.EdgeMac":     "Microsoft Edge",
+		"com.google.Chrome":         "Google Chrome",
+		"com.apple.Safari":          "Safari",
+		"com.microsoft.teams2":      "Microsoft Teams",
+		"com.tinyspeck.slackmacgap": "Slack",
+	} {
+		if got := AppName(id); got != want {
+			t.Fatalf("AppName(%q) = %q, want %q", id, got, want)
+		}
+	}
+	for id := range appNames {
+		if id != strings.ToLower(id) {
+			t.Errorf("appNames key %q is not lowercase, so AppName never matches it", id)
+		}
 	}
 	for _, c := range []struct {
 		id    string
