@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"strconv"
+	"strings"
 	"unicode/utf16"
 
 	"github.com/yetone/alma/server-go/ai"
@@ -34,11 +35,12 @@ const (
 	replayAgyMinHistoryBytes = 16_000
 )
 
-// IsAgyCommand is acp-launch.ts isAgyCommand: agy's own ACP server or the
-// community agy-acp adapter.
+// IsAgyCommand is acp-launch.ts isAgyCommand: agy's own ACP server, the
+// community agy-acp adapter, or an per-user agy-* shim (agy-yejing), which is
+// the same CLI under another name and has the same prompt cap.
 func IsAgyCommand(command string) bool {
 	base := shimExtRE.ReplaceAllString(lastPathSegment(command), "")
-	return base == "agy" || base == "agy-acp"
+	return base == "agy" || strings.HasPrefix(base, "agy-")
 }
 
 // IsDshCommand reports whether command invokes DeepSeek Harness (`dsh`),

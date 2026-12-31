@@ -176,3 +176,19 @@ func TestReplayAgyByteBudget(t *testing.T) {
 		t.Fatal("IsAgyCommand")
 	}
 }
+
+func TestIsAgyCommandMatchesAgyStarShims(t *testing.T) {
+	for _, cmd := range []string{"agy", "agy-acp", "agy-yejing", "/usr/local/bin/agy-yejing", `/opt/bin/agy-team.cmd`, `C:\tools\agy-yejing.exe`} {
+		if !IsAgyCommand(cmd) {
+			t.Fatalf("IsAgyCommand(%q) = false", cmd)
+		}
+		if maxB := ReplayBudgetBytes(IsAgyCommand(cmd), "sys"); maxB != ReplayAgyPromptBytes-len("sys") {
+			t.Fatalf("ReplayBudgetBytes(%q) = %d", cmd, maxB)
+		}
+	}
+	for _, cmd := range []string{"claude-code-acp", "dsh", "pi-acp", "agyfo", "my-agy", "my-agy-yejing"} {
+		if IsAgyCommand(cmd) {
+			t.Fatalf("IsAgyCommand(%q) = true", cmd)
+		}
+	}
+}
