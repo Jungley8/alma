@@ -20,7 +20,9 @@ import (
 func TestIsAgyACP(t *testing.T) {
 	for cmd, want := range map[string]bool{
 		"agy": true, "agy-acp": true, "/Users/x/.local/bin/agy": true, `C:\npm\agy-acp.cmd`: true, "AGY.EXE": true,
+		"agy-yejing": true, "agy-cjj": true, "agy-yejing-cli": true, "/Users/x/.local/bin/agy-yyc": true, `C:\bin\agy-cjj.cmd`: true,
 		"claude-code-acp": false, "gemini": false, "agyx": false, "": false,
+		"agypt": false, "myagy": false, "agy-archive-sweep.sh": false, "agy-archive-sweep": false, "agy-yejing-extra": false,
 	} {
 		if got := isAgyACP(cmd); got != want {
 			t.Errorf("isAgyACP(%q) = %v, want %v", cmd, got, want)

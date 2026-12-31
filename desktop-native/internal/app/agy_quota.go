@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -22,6 +23,8 @@ type agyQuotaState struct {
 	windows []api.AgyUsageWindow
 }
 
+var agyShimRE = regexp.MustCompile(`^agy-[a-z0-9]+(-cli)?$`)
+
 // isAgyACP is electron/acp-launch.ts isAgyCommand: agy itself (agy acp) or
 // the older agy-acp adapter.
 func isAgyACP(command string) bool {
@@ -29,7 +32,7 @@ func isAgyACP(command string) bool {
 	for _, ext := range []string{".cmd", ".exe", ".ps1"} {
 		base = strings.TrimSuffix(base, ext)
 	}
-	return base == "agy" || base == "agy-acp"
+	return base == "agy" || agyShimRE.MatchString(base)
 }
 
 func (a *App) agyQuotaFetch(s *agyQuotaState) {

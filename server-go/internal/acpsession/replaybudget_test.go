@@ -176,3 +176,19 @@ func TestReplayAgyByteBudget(t *testing.T) {
 		t.Fatal("IsAgyCommand")
 	}
 }
+
+func TestIsAgyCommandShims(t *testing.T) {
+	for _, cmd := range []string{"agy", "agy-acp", "agy-yejing", "agy-cjj", "agy-yyc-cli", "/Users/x/.local/bin/agy-yejing", "/opt/homebrew/bin/agy-yejing-cli"} {
+		if !IsAgyCommand(cmd) {
+			t.Fatalf("IsAgyCommand(%q) = false", cmd)
+		}
+	}
+	for _, cmd := range []string{"agypt", "myagy", "agy-archive-sweep.sh", "agy-archive-sweep", "agy-yejing-extra", "agy-", "", "claude-code-acp", "gemini"} {
+		if IsAgyCommand(cmd) {
+			t.Fatalf("IsAgyCommand(%q) = true", cmd)
+		}
+	}
+	if got := ReplayBudgetBytes(IsAgyCommand("agy-yejing"), ""); got != 160000 {
+		t.Fatalf("ReplayBudgetBytes(agy-yejing) = %d, want 160000", got)
+	}
+}

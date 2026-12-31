@@ -386,13 +386,15 @@ export function resolveAgyCliPath(pathValue: string, env: Record<string, string 
     return null;
 }
 
+const AGY_SHIM_RE = /^agy-[a-z0-9]+(-cli)?$/;
+
 /**
  * An `agy` provider: the official CLI's own ACP server (`agy acp`, agy 1.5.1+),
  * or the older community `agy-acp` adapter.
  */
 export function isAgyCommand(command: string | null | undefined): boolean {
     const base = (command ?? '').split(/[\\/]/).pop()?.replace(/\.(cmd|exe|ps1)$/i, '') ?? '';
-    return base === 'agy' || base === 'agy-acp';
+    return base === 'agy' || AGY_SHIM_RE.test(base);
 }
 
 /**

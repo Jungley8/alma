@@ -158,6 +158,12 @@ describe('agy-acp launch env', () => {
         expect(mod.isAgyCommand('agy')).toBe(true);
         expect(mod.isAgyCommand('agy-acp')).toBe(true);
         expect(mod.isAgyCommand('C:\\tools\\agy.exe')).toBe(true);
+        expect(mod.isAgyCommand('agy-yejing')).toBe(true);
+        expect(mod.isAgyCommand('/Users/x/.local/bin/agy-yejing-cli')).toBe(true);
+        expect(mod.isAgyCommand('C:\\bin\\agy-cjj.cmd')).toBe(true);
+        expect(mod.isAgyCommand('agypt')).toBe(false);
+        expect(mod.isAgyCommand('myagy')).toBe(false);
+        expect(mod.isAgyCommand('agy-archive-sweep.sh')).toBe(false);
         expect(mod.isAgyCommand('gemini')).toBe(false);
         expect(mod.getAcpInstallHint('agy')).toContain('antigravity.google/cli');
         const savedPath = process.env.PATH;

@@ -10,6 +10,7 @@ import (
 	"github.com/yetone/alma/server-go/ai"
 	"github.com/yetone/alma/server-go/ai/provider"
 	"github.com/yetone/alma/server-go/internal/compaction"
+	"github.com/yetone/alma/server-go/internal/lazyre"
 )
 
 // acp-replay-budget.ts: a fresh ACP session gets the whole thread flattened
@@ -34,11 +35,13 @@ const (
 	replayAgyMinHistoryBytes = 16_000
 )
 
+var agyShimRE = lazyre.New(`^agy-[a-z0-9]+(-cli)?$`)
+
 // IsAgyCommand is acp-launch.ts isAgyCommand: agy's own ACP server or the
 // community agy-acp adapter.
 func IsAgyCommand(command string) bool {
 	base := shimExtRE.ReplaceAllString(lastPathSegment(command), "")
-	return base == "agy" || base == "agy-acp"
+	return base == "agy" || agyShimRE.MatchString(base)
 }
 
 // IsDshCommand reports whether command invokes DeepSeek Harness (`dsh`),
