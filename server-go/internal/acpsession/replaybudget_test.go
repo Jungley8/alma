@@ -176,3 +176,22 @@ func TestReplayAgyByteBudget(t *testing.T) {
 		t.Fatal("IsAgyCommand")
 	}
 }
+
+// agy-yejing is the same agy binary under a per-user shim name; it clamps a
+// prompt the same way, so it must get the 160 KB replay budget.
+func TestIsAgyCommandMatchesPerUserShim(t *testing.T) {
+	for _, cmd := range []string{"agy-yejing", "/usr/local/bin/agy-yejing", "/Users/x/bin/agy-yejing.sh", "agy", "agy-acp"} {
+		if !IsAgyCommand(cmd) {
+			t.Fatalf("IsAgyCommand(%q) = false", cmd)
+		}
+		maxB := ReplayBudgetBytes(IsAgyCommand("/usr/local/bin/agy-yejing"), "sys")
+		if maxB != ReplayAgyPromptBytes-len("sys") {
+			t.Fatalf("maxBytes(%q) = %d", cmd, maxB)
+		}
+	}
+	for _, cmd := range []string{"claude-code-acp", "dsh", "pi-acp", "agyfo", "my-agy-yejing"} {
+		if IsAgyCommand(cmd) {
+			t.Fatalf("IsAgyCommand(%q) = true", cmd)
+		}
+	}
+}
